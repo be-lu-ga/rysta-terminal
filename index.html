@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f6f5">
+  <link rel="icon" href="/mark.svg">
+  <title>PIRTEN · 个人终端</title>
+</head>
+<body>
+  <header>
+    <a class="brand" href="#home"><img src="/mark.svg" alt="">PIRTEN</a>
+    <nav aria-label="主导航">
+      <a href="#home"><i data-icon="LayoutGrid"></i>总览</a>
+      <a href="#tasks"><i data-icon="ListChecks"></i>任务</a>
+      <a href="#focus"><i data-icon="Timer"></i>专注</a>
+      <a href="#expenses"><i data-icon="Wallet"></i>账本</a>
+      <a href="#notes"><i data-icon="NotebookPen"></i>随记</a>
+    </nav>
+    <div class="utilities">
+      <span class="storage"><span class="dot"></span><span id="storage">本地存储</span></span>
+      <button data-act="theme" data-tip="深色模式"><i data-icon="Moon"></i></button>
+      <button data-act="fullscreen" data-tip="全屏"><i data-icon="Maximize"></i></button>
+      <button data-act="settings" data-tip="终端设置"><i data-icon="Settings"></i></button>
+    </div>
+  </header>
+  <main>
+    <section class="left">
+      <div class="time-block">
+        <div class="clock"><time id="clock"></time><span id="seconds"></span></div>
+        <div id="date"></div>
+      </div>
+      <div class="tasks module">
+        <h2><i data-icon="ListChecks"></i>今日任务<span id="count"></span>
+          <button data-act="add" data-kind="tasks" data-tip="添加任务"><i data-icon="Plus"></i></button>
+        </h2>
+        <div class="progress"><div></div></div>
+        <div id="tasks"></div>
+        <a class="more" href="#tasks">全部任务<i data-icon="ArrowUpRight"></i></a>
+      </div>
+    </section>
+    <section class="stage" aria-label="三维观测站">
+      <div class="orbit" aria-hidden="true"><b></b><b></b></div>
+      <div class="shadow"></div>
+      <canvas id="world" aria-label="观测站三维模型"></canvas>
+      <div class="pins" hidden>
+        <svg aria-hidden="true"></svg>
+        <a href="#focus"><i data-icon="Timer"></i>专注</a>
+        <a href="#tasks"><i data-icon="ListChecks"></i>任务</a>
+        <a href="#notes"><i data-icon="NotebookPen"></i>随记</a>
+        <a href="#expenses"><i data-icon="Wallet"></i>账本</a>
+      </div>
+      <div id="fallback" hidden>三维视图不可用</div>
+      <div class="station">
+        <button data-act="prev" data-tip="上一站"><i data-icon="ChevronLeft"></i></button>
+        <div>
+          <div class="station-id"><span></span><span id="station-code"></span></div>
+          <h1 id="station-title"></h1>
+        </div>
+        <button data-act="next" data-tip="下一站"><i data-icon="ChevronRight"></i></button>
+      </div>
+    </section>
+    <section class="right">
+      <div class="focus module">
+        <h2><i data-icon="ScanLine"></i>专注计时
+          <button data-act="minutes" data-tip="设置时长"><i data-icon="SlidersHorizontal"></i></button>
+        </h2>
+        <div id="timer"></div>
+      </div>
+      <div class="notes module">
+        <h2><i data-icon="NotebookPen"></i>最近随记
+          <button data-act="add" data-kind="notes" data-tip="新建随记"><i data-icon="Plus"></i></button>
+        </h2>
+        <div id="notes"></div>
+        <a class="more" href="#notes">全部随记<i data-icon="ArrowUpRight"></i></a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="signature"><span class="bars"></span><span>PIRTEN OS&nbsp; / &nbsp;V.01</span></div>
+    <form id="command">
+      <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
+      <input id="query" maxlength="4000" aria-label="询问本地助手" placeholder="问问助手，或输入指令…" autocomplete="off">
+      <button type="submit" data-tip="发送"><i data-icon="ArrowUp"></i></button>
+    </form>
+    <div class="tools">
+      <button data-act="spin" data-tip="自动旋转" aria-pressed="false"><i data-icon="Orbit"></i></button>
+      <button data-act="explode" data-tip="分层检视" aria-pressed="false"><i data-icon="Layers"></i></button>
+      <button data-act="reset" data-tip="复位视角"><i data-icon="Scan"></i></button>
+    </div>
+  </footer>
+  <dialog id="panel" class="panel"></dialog>
+  <dialog id="editor"></dialog>
+  <div role="status" id="toast"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
