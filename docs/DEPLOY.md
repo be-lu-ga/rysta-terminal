@@ -114,6 +114,20 @@ C:\Users\Rysta\Documents\ChatGPT\项目\dist
 
 如果平台只接受已构建文件，则只上传 `dist/`，不要上传整个工作区。
 
+当前线上实例：
+
+- 托管平台：Cloudflare Pages
+- 项目名：`rysta-terminal`
+- 生产分支：`master`
+- 线上地址：<https://rysta-terminal.pages.dev/>
+- 部署命令（在仓库根目录完成第 4 节构建后执行）：
+
+```powershell
+npx --yes wrangler@4.171.1 pages deploy dist --project-name rysta-terminal --branch master
+```
+
+部署时需保留仓库根目录的 `functions/`，wrangler 会编译并上传 Functions bundle。部署后验证 `/api/github-calendar?user=be-lu-ga&year=<当前年份>` 返回 `200` 和 `application/json`。
+
 本应用主要使用 URL hash 路由（例如 `#tasks`、`#growth`），通常不需要额外的服务端路由改写；若平台拦截深链接，统一回退到 `index.html`。
 
 ### 5.2 GitHub 日历接口
