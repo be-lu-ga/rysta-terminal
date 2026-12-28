@@ -3,35 +3,67 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f6f5">
-  <link rel="icon" href="/mark.svg">
-  <title>PIRTEN · 个人终端</title>
+  <meta name="theme-color" content="#f6f5f0">
+  <link rel="icon" href="/favicon.svg?v=3">
+  <script>
+    // Set the paper and motion preference before the first paint, even on a cold module load.
+    try {
+      const demo = new URLSearchParams(location.search).get('demo') === '1'
+      const root = document.documentElement
+      if (demo) root.dataset.demo = 'true'
+      const settings = demo ? null : JSON.parse(localStorage.getItem('pirten.local.v1.pref') || 'null')
+      if (settings?.dark) root.dataset.theme = 'dark'
+      if (settings?.reduce ?? matchMedia('(prefers-reduced-motion: reduce)').matches) root.dataset.reduce = 'true'
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="/src/style.css">
+  <title>Rysta的数字终端</title>
 </head>
 <body>
+  <div id="startup" aria-hidden="true">
+    <div class="calibration">
+      <svg viewBox="-120 -120 240 240" fill="none" stroke="currentColor">
+        <circle r="98" pathLength="120" stroke-dasharray=".16 .84" stroke-width="4" opacity=".55"/>
+        <circle r="98" pathLength="12" stroke-dasharray=".025 .975" stroke-width="10"/>
+        <circle class="cal-outer" r="107" pathLength="100" stroke-dasharray="17 8 5 20" stroke-width="2"/>
+        <circle class="cal-inner" r="82" pathLength="100" stroke-dasharray="7 3 24 16" opacity=".6"/>
+        <path d="M-119 0h57M62 0h57M0 -119v56M0 63v56" opacity=".45"/>
+        <path class="cal-contact" d="M-4 -113H4L0 -103ZM-3 103H3V112H-3Z" fill="var(--orange)" stroke="none"/>
+      </svg>
+      <img src="/mark.svg?v=3" width="52" height="47" alt="">
+      <b>Rysta的数字终端</b>
+    </div>
+  </div>
   <header>
-    <a class="brand" href="#home"><img src="/mark.svg" alt="">PIRTEN</a>
+    <a class="brand" href="#home">
+      <img src="/mark.svg?v=3" width="44" height="40" alt="">
+      <span class="brand-copy"><b>Rysta<span>的数字终端</span></b><small>DIGITAL TERMINAL&nbsp; / &nbsp;02</small></span>
+    </a>
     <nav aria-label="主导航">
       <a href="#home"><i data-icon="LayoutGrid"></i>总览</a>
       <a href="#tasks"><i data-icon="ListChecks"></i>任务</a>
       <a href="#focus"><i data-icon="Timer"></i>专注</a>
       <a href="#expenses"><i data-icon="Wallet"></i>账本</a>
       <a href="#notes"><i data-icon="NotebookPen"></i>随记</a>
+      <a href="#growth"><i data-icon="ChartNoAxesCombined"></i>成长</a>
     </nav>
     <div class="utilities">
       <span class="storage"><span class="dot"></span><span id="storage">本地存储</span></span>
+      <a class="demo-exit" href="./" hidden>退出演示</a>
       <button data-act="theme" data-tip="深色模式"><i data-icon="Moon"></i></button>
       <button data-act="fullscreen" data-tip="全屏"><i data-icon="Maximize"></i></button>
       <button data-act="settings" data-tip="终端设置"><i data-icon="Settings"></i></button>
     </div>
   </header>
   <main>
+    <section id="archive-view" aria-labelledby="growth-title" hidden></section>
     <section class="left">
       <div class="time-block">
         <div class="clock"><time id="clock"></time><span id="seconds"></span></div>
         <div id="date"></div>
       </div>
       <div class="tasks module">
-        <h2><i data-icon="ListChecks"></i>今日任务<span id="count"></span>
+        <h2><i data-icon="ListChecks"></i><span id="task-heading">今日任务</span><span id="count"></span>
           <button data-act="add" data-kind="tasks" data-tip="添加任务"><i data-icon="Plus"></i></button>
         </h2>
         <div class="progress"><div></div></div>
@@ -39,10 +71,91 @@
         <a class="more" href="#tasks">全部任务<i data-icon="ArrowUpRight"></i></a>
       </div>
     </section>
-    <section class="stage" aria-label="三维观测站">
-      <div class="orbit" aria-hidden="true"><b></b><b></b></div>
+    <section class="stage" aria-label="今日工作台">
+      <section class="home-dashboard" aria-labelledby="workspace-title">
+        <div class="home-kicker"><span class="bars"></span><span>RYSTA / FIELD NOTES</span><time id="home-clock"></time></div>
+        <div class="home-title">
+          <div>
+            <h1 id="workspace-title">今日工作台</h1>
+            <p class="home-lede" id="home-brief" aria-live="polite"></p>
+          </div>
+          <div class="period-modes" role="group" aria-label="工作台周期"></div>
+        </div>
+        <div class="home-actions">
+          <a class="primary home-action" href="#focus"><i data-icon="Timer"></i><span id="home-focus-action">进入专注</span></a>
+          <a class="home-action secondary" href="#tasks"><span id="home-task-action">今日任务</span><i data-icon="ArrowRight"></i></a>
+          <button class="home-action secondary" data-act="review"><i data-icon="CalendarCheck"></i><span>本周回顾</span></button>
+          <span class="home-status"><i class="dot"></i><span id="home-status">LOCAL / READY</span></span>
+          <div class="period-nav" hidden></div>
+        </div>
+        <div class="home-grid">
+          <a class="home-card home-card-tasks" href="#tasks">
+            <i data-icon="ListChecks"></i><small>今日任务</small><span class="home-card-index">01<i data-icon="ArrowUpRight"></i></span>
+            <span class="home-value"><strong id="home-task-count">0 / 0</strong><span class="trace"></span></span>
+            <em><b id="home-task-state"></b><span id="home-task-next"></span></em>
+          </a>
+          <a class="home-card home-card-focus" href="#focus">
+            <i data-icon="Timer"></i><small>今日专注</small><span class="home-card-index">02<i data-icon="ArrowUpRight"></i></span>
+            <span class="home-value"><strong id="home-focus-minutes">00 MIN</strong><span class="trace"></span></span>
+            <em><b id="home-focus-state"></b><span id="home-focus-task"></span></em>
+          </a>
+          <a class="home-card home-card-ledger" href="#expenses">
+            <i data-icon="Wallet"></i><small>本月支出</small><span class="home-card-index">03<i data-icon="ArrowUpRight"></i></span>
+            <span class="home-value"><strong id="home-expense-total">¥0.00</strong><span class="trace"></span></span>
+            <em><b id="home-expense-month"></b><span id="home-expense-last"></span></em>
+          </a>
+          <a class="home-card home-card-notes" href="#notes">
+            <i data-icon="NotebookPen"></i><small>随记档案</small><span class="home-card-index">04<i data-icon="ArrowUpRight"></i></span>
+            <span class="home-value"><strong id="home-note-count">00</strong><span class="trace"></span></span>
+            <em><b id="home-note-words"></b><span id="home-note-last"></span></em>
+          </a>
+        </div>
+        <div class="home-footer">
+          <span><b>FIELD NOTE</b> <span id="home-note-line">今天的工作台已准备好。</span></span>
+          <span class="home-footer-code">LOCAL STORAGE / RYSTA·1</span>
+        </div>
+        <div class="archive-links">
+          <a href="#growth"><i data-icon="ChartNoAxesCombined"></i>成长档案<i data-icon="ArrowUpRight"></i></a>
+          <a href="#github"><i data-icon="Github"></i>GitHub 热力图<i data-icon="ArrowUpRight"></i></a>
+        </div>
+      </section>
       <div class="shadow"></div>
-      <canvas id="world" aria-label="观测站三维模型"></canvas>
+      <canvas id="world" tabindex="-1" aria-label="观测站三维模型"></canvas>
+      <div class="forms" role="group" aria-label="环片形态">
+        <a href="#tasks"><i data-icon="Infinity"></i>莫比乌斯环</a>
+        <a href="#focus"><i data-icon="Aperture"></i>叶轮</a>
+        <a href="#expenses"><i data-icon="Dna"></i>双螺旋</a>
+        <a href="#notes"><i data-icon="Layers"></i>阵列</a>
+      </div>
+      <div class="rotor-time">
+        <button type="button" data-act="play">
+          <strong class="time-left"></strong>
+          <span class="rotor-action"><i data-icon="Play"></i><span></span></span>
+        </button>
+        <span class="rotor-finish" role="status"><i data-icon="CircleCheck"></i>已完成</span>
+      </div>
+      <aside class="focus-rail" aria-live="polite">
+        <div class="focus-rail-head"><span class="bars"></span><span>FOCUS / 02</span></div>
+        <div class="focus-rail-rule"></div>
+        <div class="focus-rail-state" id="focus-rail-state">READY / STANDBY</div>
+        <div class="focus-rail-progress"><i id="focus-rail-progress"></i></div>
+        <p id="focus-rail-task">独立专注</p>
+        <div class="focus-rail-meta"><span id="focus-rail-minutes">00 MIN TODAY</span><span>01 RPM</span></div>
+      </aside>
+      <div class="figure">
+        <span class="bars"></span><span id="figure-name"></span>
+        <span class="figure-readout"><span id="figure-stat" role="status"></span><span id="figure-preview" hidden></span></span>
+        <div class="lens-controls" role="group" aria-label="模型检视" hidden>
+          <button data-act="zoom-out" data-tip="缩小"><i data-icon="Minus"></i></button>
+          <span id="magnification">100%</span>
+          <button data-act="zoom-in" data-tip="放大"><i data-icon="Plus"></i></button>
+          <button data-act="fit" data-tip="恢复全景"><i data-icon="Scan"></i></button>
+          <button data-act="loupe" data-tip="局部放大镜" aria-pressed="false"><i data-icon="Search"></i></button>
+          <button data-act="survey" data-tip="测绘"><i data-icon="ScanLine"></i></button>
+          <button data-act="blueprint" data-tip="图纸模式" aria-pressed="false"><i data-icon="DraftingCompass"></i></button>
+        </div>
+      </div>
+      <div id="cassette" hidden aria-live="polite"></div>
       <div class="pins" hidden>
         <svg aria-hidden="true"></svg>
         <a href="#focus"><i data-icon="Timer"></i>专注</a>
@@ -68,7 +181,7 @@
         <div id="timer"></div>
       </div>
       <div class="notes module">
-        <h2><i data-icon="NotebookPen"></i>最近随记
+        <h2><i data-icon="NotebookPen"></i><span id="note-heading">最近随记</span>
           <button data-act="add" data-kind="notes" data-tip="新建随记"><i data-icon="Plus"></i></button>
         </h2>
         <div id="notes"></div>
@@ -77,10 +190,10 @@
     </section>
   </main>
   <footer>
-    <div class="signature"><span class="bars"></span><span>PIRTEN OS&nbsp; / &nbsp;V.01</span></div>
+    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.02</span></div>
     <form id="command">
       <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
-      <input id="query" maxlength="4000" aria-label="询问本地助手" placeholder="问问助手，或输入指令…" autocomplete="off">
+      <input id="query" maxlength="4000" aria-label="输入随笔、账单或指令" placeholder="输入项目随笔、账单或指令…" autocomplete="off">
       <button type="submit" data-tip="发送"><i data-icon="ArrowUp"></i></button>
     </form>
     <div class="tools">
@@ -89,8 +202,9 @@
       <button data-act="reset" data-tip="复位视角"><i data-icon="Scan"></i></button>
     </div>
   </footer>
-  <dialog id="panel" class="panel"></dialog>
-  <dialog id="editor"></dialog>
+  <dialog id="panel" class="panel" aria-labelledby="panel-title"></dialog>
+  <svg id="leaders" aria-hidden="true"></svg>
+  <dialog id="editor" aria-labelledby="editor-title"></dialog>
   <div role="status" id="toast"></div>
   <script type="module" src="/src/main.js"></script>
 </body>

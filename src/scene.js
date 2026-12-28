@@ -1,8 +1,12 @@
 import * as T from 'three'
 import { makeIsland } from './island.js'
+import { frameStation, frameRibbon } from './engine/camera.js'
+import { createRibbon, formFor } from './engine/ribbon.js'
+import { createPlate } from './engine/plate.js'
+import { smooth, Spring } from './vendor/yhmx/kinetics.js'
 
 const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
-export function createScene(canvas) {
+export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true, powerPreference: 'low-power' })
   if (!gl) throw Error('WebGL 2 unavailable')
   const renderer = new T.WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true })
@@ -10,22 +14,40 @@ export function createScene(canvas) {
   renderer.shadowMap.type = T.PCFShadowMap
   const scene = new T.Scene()
   const camera = new T.OrthographicCamera(-5, 5, 4, -4, .1, 60)
-  const sun = new T.DirectionalLight(0xfff5df, 2.38)
-  sun.position.set(-5, 9, 5)
+  scene.add(camera)
+  const sheet = document.querySelector('#cassette')
+  const ribbon = createRibbon(camera, sheet)
+  const { lens } = ribbon
+  const plate = createPlate(canvas, ribbon, camera)
+  const controls = document.querySelector('.lens-controls')
+  const scaleLabel = document.querySelector('#magnification')
+  const blueprintButton = controls.querySelector('[data-act=blueprint]')
+  const loupeButton = controls.querySelector('[data-act=loupe]')
+  const stage = canvas.parentElement
+  const reveal = new Spring(0, 3.5, 1)
+  let view = 'home', night = false, press, longPress, lastProbe = -1, preview = false
+  const sun = new T.DirectionalLight(0xfff2df, 2.366)
+  sun.position.set(-12.7, 13.4, 6.2)
   sun.castShadow = true
   Object.assign(sun.shadow.camera, { left: -6, right: 6, top: 7, bottom: -5, near: .5, far: 26 })
   sun.shadow.mapSize.set(1536, 1536)
   sun.shadow.normalBias = .012
   sun.shadow.bias = -.00024
-  const sky = new T.HemisphereLight(0xf1faff, 0xb0cbd2, 1.73)
-  const edge = new T.DirectionalLight(0xe9fbff, .83)
-  edge.position.set(3, 4, -3)
+  const sky = new T.HemisphereLight(0xeaf4ff, 0x929da8, 1.335)
+  const edge = new T.DirectionalLight(0xdcecff, .581)
+  edge.position.set(9, 8, -8)
   scene.add(sky, sun, edge)
 
-  let spin = false, spread = false, index = -1, island, reduce = false
+  let spin = false, spread = false, index = -1, island, reduce = false, field, active = false
   let rotation = -.18, tilt = .45, zoom = 1, targetZoom = 1, open = 0, running = false
-  let width, height, time = 0, last = 0, requested = false
+  let width, height, overviewWidth, gutter, time = 0, ribbonTime = 0, last = 0, requested = false
+  let intro = 0, completedAt = -Infinity
+  const root = document.documentElement
+  const startup = document.querySelector('#startup')
+  let calibration = .58
   let yaw = rotation, pitch = tilt
+  let taskProgress = 0
+  let focusProgress = { remaining: 0, active: false, running: false }
   const touches = new Map()
   const pins = document.querySelector('.pins')
   const wires = pins.querySelector('svg')
@@ -38,8 +60,8 @@ export function createScene(canvas) {
   })
   const projected = new T.Vector3()
   function projectPins() {
-    pins.hidden = !spread
-    if (!spread) return
+    pins.hidden = !spread || view !== 'home'
+    if (pins.hidden) return
     island.anchors.forEach(([parent, location], i) => {
       const { label, wire, end } = points[i]
       projected.copy(location).applyMatrix4(parent.matrixWorld).project(camera)
@@ -52,72 +74,344 @@ export function createScene(canvas) {
     })
   }
   function request() {
-    if (requested || document.hidden || gl.isContextLost()) return
+    if (!active || requested || document.hidden || gl.isContextLost()) return
     requested = true
     requestAnimationFrame(render)
   }
-  function render(now) {
-    requested = false
-    if (!island || !width || !height || document.hidden) return
-    const elapsed = Math.min(.09, (now - last) / 1000)
-    if (!reduce && elapsed < 1 / 34 && !touches.size) return request()
-    last = now
-    const follow = reduce ? 1 : 1 - Math.exp(-elapsed * 9)
+  function skipIntro() {
+    if (intro === 1) return false
+    intro = 1
+    request()
+    return true
+  }
+  startup.addEventListener('click', skipIntro)
+  // Hand the dial to the real canvas, including the off-centre mobile and side-panel layouts.
+  function launch() {
+    if (intro === 1) {
+      delete root.dataset.boot
+      root.style.removeProperty('--instruments')
+      root.style.removeProperty('--panels')
+      return
+    }
+    if (calibration > 0) return
+    const release = smooth(intro / .46)
+    const box = canvas.getBoundingClientRect()
+    const dx = box.left + box.width / 2 - innerWidth / 2
+    const dy = box.top + box.height / 2 - innerHeight / 2
+    startup.firstElementChild.style.transform = `translate(${dx * release}px, ${dy * release}px) scale(${1 - release * .4})`
+    startup.style.opacity = 1 - release
+    root.dataset.boot = 'release'
+    root.style.setProperty('--instruments', smooth((intro - .27) / .35))
+    root.style.setProperty('--panels', smooth((intro - .52) / .48))
+  }
+  function stationFrame(aspect, elapsed, follow) {
+    if (!island) {
+      island = makeIsland(index, field)
+      island.setNight(night)
+      island.progress(taskProgress, focusProgress.remaining, focusProgress.active, focusProgress.running)
+      scene.add(island.root)
+    }
     if (!reduce) time += elapsed * (running ? 1.9 : 1)
     if (spin && !touches.size) yaw += elapsed * .22
     open += (Number(spread) - open) * follow
     zoom += (targetZoom - zoom) * follow
     rotation += (yaw - rotation) * follow
     tilt += (pitch - tilt) * follow
-    const aspect = width / height
-    const span = Math.max(10.22, (8.35 + open * 2.6) * aspect) / zoom
-    const center = .99 + open * .38
-    Object.assign(camera, { left: -span / 2, right: span / 2, top: span / 2 / aspect, bottom: -span / 2 / aspect })
-    camera.position.set(0, center + 16 * Math.sin(tilt), 16 * Math.cos(tilt))
+    const assembling = 1 - smooth(intro)
+    const separation = open + (1 - open) * .78 * assembling
+    island.root.rotation.y = rotation - assembling * .46
+    island.root.position.y = Math.sin(time * .72) * .032 - .26 * assembling
+    island.animate(time, separation)
+    return frameStation({ tilt, zoom: zoom * (1 - .19 * assembling), open: separation, aspect, field })
+  }
+  function resize() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.75)
+    const w = canvas.clientWidth, h = canvas.clientHeight
+    overviewWidth = stage.clientWidth
+    gutter = (overviewWidth - w) / 2 - canvas.offsetLeft
+    if (w === width && h === height && ratio === renderer.getPixelRatio()) return
+    width = w
+    height = h
+    renderer.setDrawingBufferSize(w, h, ratio)
+  }
+  function staggerRails() {
+    if (reduce || innerWidth <= 900) return
+    const { top, bottom } = canvas.getBoundingClientRect()
+    const rows = []
+    for (const row of document.querySelectorAll('#panel .slip')) {
+      const box = row.getBoundingClientRect()
+      if (box.bottom < 0 || box.top >= innerHeight) continue
+      const distance = Math.abs(box.top + box.bottom - top - bottom) / (bottom - top)
+      rows.push([row, Math.round(Math.min(1, distance) * 90)])
+    }
+    for (const [row, delay] of rows) row.style.setProperty('--yield-delay', `${delay}ms`)
+  }
+  function render(now) {
+    requested = false
+    if (!active || index < 0 || !width || !height || document.hidden || gl.isContextLost()) return
+    const elapsed = clamp((now - last) / 1000, 0, .09)
+    const interval = canvas.dataset.card === 'moving' || lens.moving || reveal.moving || ribbon.switching ? 1 / 70 : 1 / 34
+    if (!reduce && elapsed < interval && !touches.size && intro === 1 && canvas.dataset.fold !== 'moving') return request()
+    const firstFrame = !last
+    if (reduce) intro = 1
+    else if (!firstFrame && intro < 1) {
+      if (root.dataset.boot && calibration > 0) calibration -= elapsed
+      else intro = Math.min(1, intro + elapsed / .92)
+    }
+    last = now
+    const follow = reduce ? 1 : 1 - Math.exp(-elapsed * 9)
+    const home = view === 'home'
+    const form = formFor(view)
+    const weights = home ? null : ribbon.advance(form, elapsed, reduce || firstFrame)
+    const reading = ribbon.advancePickup(elapsed, reduce)
+    // A hover preview keeps its trigger. A pinned sheet owns the gutters until the fin docks.
+    const pinned = !preview && reading.slot >= 0
+    reveal.target = Number(lens.target > 1 || (pinned && !sheet.hidden))
+    const progress = reduce ? reveal.snap() : reveal.step(elapsed)
+    const magnified = lens.target > 1 || (canvas.classList.contains('magnified') && progress > .015)
+    const readingWide = pinned && !magnified
+    if (canvas.classList.contains('magnified') !== magnified || canvas.classList.contains('reading') !== readingWide) {
+      if (!canvas.matches('.magnified, .reading')) {
+        const panel = document.querySelector('#panel')
+        panel.style.setProperty('--controls-height', `${panel.querySelector('.panel-controls').offsetHeight}px`)
+        staggerRails()
+      }
+      canvas.classList.toggle('magnified', magnified)
+      canvas.classList.toggle('reading', readingWide)
+      resize()
+    }
+    const aspect = overviewWidth / height
+    const pose = home ? stationFrame(aspect, elapsed, follow) : frameRibbon(aspect, weights)
+    const dial = view === 'focus' && weights.turbine > .975 && intro > .8
+    if (canvas.dataset.dial !== String(dial)) canvas.dataset.dial = String(dial)
+    // Reclaim the gutters without applying a second zoom when the canvas widens.
+    const { span, center } = pose
+    const half = span / 2 * width / overviewWidth
+    Object.assign(camera, { left: -half, right: half, top: span / 2 / aspect, bottom: -span / 2 / aspect })
+    camera.position.set(0, center + 16 * Math.sin(pose.tilt), 16 * Math.cos(pose.tilt))
     camera.lookAt(0, center, 0)
     camera.updateProjectionMatrix()
-    island.root.rotation.y = rotation
-    island.root.position.y = Math.sin(time * .72) * .032
-    island.animate(time, open)
+    camera.updateMatrixWorld()
+    if (island) island.root.visible = home
+    ribbon.root.visible = !home
+    let animate = !reduce || spin
+    if (!home) {
+      if (!reduce) ribbonTime += elapsed
+      const finishAge = (now - completedAt) / 1000
+      const focus = { ...focusProgress, finished: finishAge < 2.4, finishAge }
+      const shift = gutter * (1 - progress)
+      const approach = preview ? 0 : readingWide && width > overviewWidth ? progress : 1
+      const { phase, moving, settled, card, probe } = ribbon.update({ time: ribbonTime, dt: elapsed, reduce,
+        width, height, night, focus, intro, weights, shift, reading, approach })
+      const fold = settled ? 'done' : 'moving'
+      if (canvas.dataset.fold !== fold) canvas.dataset.fold = fold
+      if (canvas.dataset.card !== card) canvas.dataset.card = card
+      if (card === 'open' || card === 'closed') readyToRead(card)
+      const scale = lens.scale.toFixed(2)
+      if (canvas.dataset.zoom !== scale) {
+        canvas.dataset.zoom = scale
+        scaleLabel.textContent = `${Math.round(lens.scale * 100)}%`
+      }
+      const visible = intro === 1 && settled && card === 'closed'
+      if (probe >= 0) lastProbe = probe
+      if (controls.hidden !== !visible) controls.hidden = !visible
+      const scanning = plate.draw(view, width, height, night, reduce, now, visible, probe)
+      projectRows(visible ? ribbon.anchor : null)
+      if (canvas.dataset.phase !== phase) canvas.dataset.phase = phase
+      const standby = view === 'focus' && phase !== 'running' && phase !== 'finished'
+      if (settled && intro === 1 && !moving && (standby || card === 'open')) animate = false
+      if (reveal.moving || (scanning && !reduce)) animate = true
+    }
     renderer.render(scene, camera)
+    plate.magnify(width, height, !controls.hidden && stage.classList.contains('inspecting'))
+    if (root.dataset.boot) launch()
+    if (firstFrame || intro < 1 || canvas.dataset.intro !== 'done') {
+      canvas.dataset.intro = intro < 1 ? 'assembling' : 'done'
+      canvas.style.opacity = intro < 1 ? smooth(intro / .42) : ''
+    }
     projectPins()
-    canvas.dataset.ready = 'true'
-    if (!reduce || spin) request()
+    if (canvas.dataset.form !== form) canvas.dataset.form = form
+    if (!canvas.dataset.ready) {
+      canvas.dataset.resources = JSON.stringify(renderer.info.memory)
+      canvas.dataset.ready = 'true'
+    }
+    if (animate) request()
   }
   new ResizeObserver(() => {
-    width = canvas.clientWidth
-    height = canvas.clientHeight
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
-    renderer.setSize(width, height, false)
+    resize()
     request()
   }).observe(canvas)
-  document.addEventListener('visibilitychange', request)
+  document.addEventListener('visibilitychange', () => document.hidden ? cancelGesture() : request())
+  window.addEventListener('blur', cancelGesture)
+  canvas.addEventListener('webglcontextlost', cancelGesture)
   canvas.addEventListener('webglcontextrestored', request)
+  function position(x, y) {
+    const r = canvas.getBoundingClientRect()
+    return [(x - r.x) / r.width * 2 - 1, 1 - (y - r.y) / r.height * 2]
+  }
+  function hit(e) {
+    if (view === 'home' || canvas.dataset.fold !== 'done' || canvas.dataset.intro !== 'done' || !canvas.dataset.ready) return null
+    const [x, y] = position(e.clientX, e.clientY)
+    const over = ribbon.hit(x, y, e.pointerType === 'mouse' && e.type === 'pointerdown')
+    if (e.type === 'pointermove' && view !== 'focus') ribbon.hover(over?.row ?? -1, over?.slot, x, y)
+    return over
+  }
+  function canZoom() {
+    return active && view !== 'focus' && canvas.dataset.fold === 'done' &&
+      canvas.dataset.intro === 'done' && canvas.dataset.card === 'closed'
+  }
+  function zoomBy(...args) {
+    if (!canZoom()) return
+    press = null
+    onHover(-1)
+    ribbon.hover(-1)
+    canvas.classList.remove('pickable')
+    lens.zoomBy(...args)
+    controls.querySelector('[data-act=zoom-in]').disabled = lens.target >= 2.8
+    controls.querySelector('[data-act=zoom-out]').disabled = lens.target <= 1
+    request()
+  }
+  function inspectAt(e) {
+    const [x, y] = position(e.clientX, e.clientY)
+    plate.point((x + 1) / 2, (1 - y) / 2)
+    if (!stage.classList.contains('inspecting')) return false
+    request()
+    return true
+  }
+  function hoverRotor(slot) {
+    if (view !== 'focus' || canvas.dataset.hoverSlot === String(slot)) return
+    canvas.dataset.hoverSlot = String(slot)
+    const minutes = ribbon.hoverRotor(slot)
+    const label = document.querySelector('#figure-preview')
+    document.querySelector('#figure-stat').hidden = slot >= 0
+    label.hidden = slot < 0
+    if (slot >= 0) {
+      const hour = Math.floor(slot / 6)
+      const time = h => `${String(h).padStart(2, '0')}:00`
+      label.textContent = `${time(hour)} 至 ${time(hour + 1)} · ${minutes} 分钟`
+    }
+  }
+  function survey(x, y) {
+    if (!canZoom()) return
+    if (x === undefined && lastProbe >= 0) {
+      const [u, v] = ribbon.project(lastProbe)
+      if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
+        x = u * width
+        y = v * height
+      }
+    }
+    plate.scan(x ?? width / 2, y ?? height / 2)
+    request()
+    if (reduce) setTimeout(request, 1720)
+  }
   canvas.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return
+    if (e.button !== 0 || touches.size >= 2) return
+    const skipped = skipIntro()
     canvas.setPointerCapture(e.pointerId)
+    if (inspectAt(e)) return
     touches.set(e.pointerId, e)
+    // Snapshot before the panel loses focus and clears the hover.
+    press = touches.size === 1 && !skipped && view !== 'focus' ? { start: e, plate: hit(e) } : null
+    clearTimeout(longPress)
+    if (press && canZoom()) longPress = setTimeout(() => {
+      if (press?.start !== e || !canZoom()) return
+      press.survey = true
+      const box = canvas.getBoundingClientRect()
+      survey(e.clientX - box.left, e.clientY - box.top)
+    }, 470)
   })
-  const distance = () => {
+  const pair = () => {
     const [a, b] = touches.values()
-    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)
+    return {
+      gap: Math.max(8, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
+      center: position((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
+    }
   }
   canvas.addEventListener('pointermove', e => {
+    if (inspectAt(e) || press?.survey) return
     const old = touches.get(e.pointerId)
-    if (!old) return
-    const before = touches.size === 2 ? distance() : 0
+    if (!old) {
+      if (e.pointerType !== 'mouse') return
+      const over = hit(e)
+      if (view === 'focus') {
+        hoverRotor(over?.slot ?? -1)
+        request()
+        return
+      }
+      canvas.classList.toggle('pickable', !!over && over.row >= 0)
+      onHover(over?.row ?? -1)
+      if (reduce) request()
+      return
+    }
+    if (press && Math.hypot(e.clientX - press.start.clientX, e.clientY - press.start.clientY) > 6) press = null
+    const before = touches.size === 2 ? pair() : null
+    if (view !== 'home') {
+      if (press || !canZoom()) return
+      if (before) {
+        touches.set(e.pointerId, e)
+        const after = pair()
+        zoomBy(after.gap / before.gap, ...before.center, ...after.center, true)
+      } else if (lens.target > 1) {
+        touches.set(e.pointerId, e)
+        zoomBy(1, 0, 0, (e.clientX - old.clientX) * 2 / width, (old.clientY - e.clientY) * 2 / height, true)
+      } else if (!reduce) {
+        onHover(-1)
+        ribbon.hover(-1, -1, (old.clientX - e.clientX) * 4 / width, (e.clientY - old.clientY) * 4 / height)
+      }
+      return
+    }
     touches.set(e.pointerId, e)
-    if (before) targetZoom = clamp(targetZoom * distance() / before, .76, 1.48)
+    if (before) targetZoom = clamp(targetZoom * pair().gap / before.gap, .76, 1.48)
     else {
       yaw += (e.clientX - old.clientX) * .009
       pitch = clamp(pitch + (e.clientY - old.clientY) * .006, .19, .93)
     }
     request()
   })
-  canvas.addEventListener('lostpointercapture', e => touches.delete(e.pointerId))
+  canvas.addEventListener('pointerup', e => {
+    clearTimeout(longPress)
+    if (press && !press.survey && press.start.pointerId === e.pointerId &&
+        Math.hypot(e.clientX - press.start.clientX, e.clientY - press.start.clientY) <= 6) {
+      onPick(press.plate)
+    }
+    press = null
+  })
+  canvas.addEventListener('pointerleave', () => {
+    if (!stage.classList.contains('inspecting')) plate.point(.5, .5)
+    onHover(-1)
+    ribbon.hover(-1)
+    hoverRotor(-1)
+    canvas.classList.remove('pickable')
+    if (reduce || view === 'focus') request()
+  })
+  function cancelGesture(e) {
+    clearTimeout(longPress)
+    press = null
+    if (e?.pointerId !== undefined) {
+      if (!touches.delete(e.pointerId) || touches.size) return
+    } else {
+      touches.clear()
+      onHover(-1)
+      hoverRotor(-1)
+      canvas.classList.remove('pickable')
+    }
+    ribbon.hover(-1)
+    request()
+  }
+  canvas.addEventListener('pointercancel', cancelGesture)
+  canvas.addEventListener('lostpointercapture', cancelGesture)
   canvas.addEventListener('wheel', e => {
-    if (e.ctrlKey || window.innerWidth <= 900) return
+    if (e.ctrlKey || e.metaKey || !e.deltaY || touches.size) return
+    if (canZoom()) {
+      if (window.innerWidth <= 900 && lens.target === 1 && e.deltaY > 0) return
+      e.preventDefault()
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? height : 1)
+      zoomBy(Math.exp(-clamp(pixels, -180, 180) * .0022), ...position(e.clientX, e.clientY))
+      return
+    }
+    if (view !== 'home' || window.innerWidth <= 900) return
     e.preventDefault()
+    skipIntro()
     targetZoom = clamp(targetZoom * Math.exp(-e.deltaY * .001), .76, 1.48)
     request()
   }, { passive: false })
@@ -128,9 +422,112 @@ export function createScene(canvas) {
     spin = spread = false
     request()
   }
+  function setProgress(progress, focus = {}) {
+    taskProgress = clamp(Number(progress) || 0, 0, 1)
+    const remaining = typeof focus === 'number' ? focus : focus.remaining
+    const previous = focusProgress
+    focusProgress = {
+      remaining: clamp(Number(remaining) || 0, 0, 1),
+      active: typeof focus === 'number' ? !!focus : !!focus.active,
+      running: typeof focus === 'number' ? !!focus : !!focus.running
+    }
+    if (focusProgress.active) completedAt = -Infinity
+    canvas.dataset.taskProgress = taskProgress.toFixed(6)
+    canvas.dataset.focusProgress = focusProgress.remaining.toFixed(6)
+    canvas.dataset.focusActive = String(focusProgress.active)
+    canvas.dataset.focusRunning = String(focusProgress.running)
+    island?.progress(taskProgress, focusProgress.remaining, focusProgress.active, focusProgress.running)
+    if (view === 'focus' && (previous.active !== focusProgress.active || previous.running !== focusProgress.running ||
+      previous.remaining !== focusProgress.remaining)) request()
+  }
   return {
-    reset,
+    skipIntro, zoomBy,
+    survey() {
+      if (stage.classList.contains('inspecting')) this.loupe()
+      survey()
+    },
+    zoomed: () => lens.target > 1,
+    loupe() {
+      press = null
+      const enabled = stage.classList.toggle('inspecting')
+      loupeButton.setAttribute('aria-pressed', enabled)
+      plate.point(.5, .5)
+      request()
+    },
+    blueprint() {
+      if (controls.hidden) return
+      blueprintButton.setAttribute('aria-pressed', stage.classList.toggle('blueprint'))
+      request()
+    },
+    reset() { skipIntro(); reset() },
+    complete() {
+      completedAt = performance.now()
+      request()
+      // Reduced motion has no continuous frames to retire the finish indicator.
+      setTimeout(request, 2450)
+    },
+    setRows(rows, filter, transition, activity) {
+      press = null
+      hoverRotor(-1)
+      ribbon.setRows(rows, view, filter, transition, activity)
+      request()
+    },
+    refreshRows() {
+      projectRows(view === 'home' || canvas.dataset.card !== 'closed' || canvas.dataset.fold !== 'done' || canvas.dataset.intro !== 'done'
+        ? null : ribbon.anchor)
+    },
+    select(row, slot, hovering = false) {
+      // A resting sheet stops the render loop. Its idle time is not part of the return trip.
+      if (canvas.dataset.card === 'open') last = performance.now()
+      if (row >= 0) {
+        skipIntro()
+        preview = hovering
+      }
+      if (row >= 0 && stage.classList.contains('inspecting')) this.loupe()
+      ribbon.select(row, slot)
+      request()
+    },
+    hover(row) { ribbon.hover(row); request() },
+    pull(value) { ribbon.pull(value); request() },
+    setView(next) {
+      if (view !== next) {
+        hoverRotor(-1)
+        lastProbe = -1
+        clearTimeout(longPress)
+        press = null
+        touches.clear()
+        const stationChange = next === 'home' || view === 'home'
+        ribbon.reset(stationChange)
+        reveal.snap(0)
+        delete canvas.dataset.card
+        if (stationChange) {
+          delete canvas.dataset.ready
+          delete canvas.dataset.form
+          delete canvas.dataset.fold
+          canvas.style.opacity = ''
+          intro = reduce || next === 'home' ? 1 : 0
+          if (next !== 'home') ribbon.advance(formFor(next), 0, true)
+        } else skipIntro()
+        pins.hidden = true
+        renderer.shadowMap.enabled = next === 'home'
+        controls.hidden = true
+        if (stage.classList.contains('inspecting')) this.loupe()
+        plate.point(.5, .5)
+        controls.classList.toggle('fixed', next === 'focus')
+        controls.querySelector('[data-act=zoom-in]').disabled = false
+        controls.querySelector('[data-act=zoom-out]').disabled = true
+        canvas.classList.remove('pickable')
+        if (canvas.matches('.magnified, .reading')) {
+          canvas.classList.remove('magnified', 'reading')
+          resize()
+        }
+      }
+      view = next
+      active = next !== 'home'
+      request()
+    },
     toggle(action) {
+      skipIntro()
       if (action === 'spin') spin = !spin
       if (action === 'explode') {
         spread = !spread
@@ -139,26 +536,32 @@ export function createScene(canvas) {
       request()
     },
     state: () => ({ spin, explode: spread }),
-    sync(settings, progress, focus) {
-      if (index !== settings.scene) {
-        const next = makeIsland(settings.scene)
+    sync(settings, progress, focus = {}) {
+      const useField = settings.field !== false
+      if (index !== settings.scene || field !== useField) {
+        if (index >= 0) skipIntro()
+        if (view === 'home') delete canvas.dataset.ready
         if (island) {
           scene.remove(island.root)
           island.dispose()
+          island = undefined
         }
-        island = next
         index = settings.scene
-        scene.add(island.root)
+        field = useField
+        canvas.dataset.landscape = field ? 'field' : 'classic'
         reset()
         time = 0
       }
       reduce = settings.reduce
+      night = settings.dark
       if (reduce) spin = false
-      sky.intensity = settings.dark ? 1.04 : 1.73
-      sun.intensity = settings.dark ? 1.6 : 2.38
-      running = focus
-      island.progress(progress, running)
+      sky.intensity = settings.dark ? 1.04 : 1.335
+      sun.intensity = settings.dark ? 1.6 : 2.366
+      island?.setNight(settings.dark)
+      running = !!focus.running
+      setProgress(progress, focus)
       request()
-    }
+    },
+    setProgress
   }
 }

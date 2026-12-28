@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict'
+
+export async function gestures(browser, url) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  page.setDefaultTimeout(7000)
+  const failures = []
+  page.on('pageerror', error => failures.push(error.message))
+  try {
+    await page.addInitScript(() => {
+      const proto = WebGL2RenderingContext.prototype
+      const draw = proto.drawElementsInstanced
+      window.framesDrawn = 0
+      proto.drawElementsInstanced = function (...args) {
+        if (this.canvas.id === 'world') window.framesDrawn++
+        return draw.apply(this, args)
+      }
+    })
+    await page.goto(`${url}?demo=1#tasks`)
+    const closed = '#world[data-card=closed][data-intro=done][data-fold=done]'
+    await page.waitForSelector(closed)
+    const box = await page.locator('#world').boundingBox()
+    const x = box.x + box.width / 2, y = box.y + box.height / 2
+    const card = page.locator('#cassette')
+    const idle = async state => {
+      await page.evaluate(() => { window.framesDrawn = 0 })
+      await page.waitForTimeout(1050)
+      const count = await page.evaluate(() => window.framesDrawn)
+      if (count) failures.push(`${state}: ${count} unexpected draws`)
+    }
+
+    for (const type of ['blur', 'pointercancel']) {
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.evaluate(type => {
+        if (type === 'blur') window.dispatchEvent(new Event(type))
+        else document.querySelector('#world').dispatchEvent(new PointerEvent(type, { pointerId: 1 }))
+      }, type)
+      await page.mouse.up()
+      if (await card.isVisible()) {
+        failures.push(`${type} opened a card`)
+        await page.keyboard.press('Escape')
+        await page.waitForSelector(closed)
+      }
+    }
+
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type, xs) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: xs.map((x, id) => ({ x, y, id }))
+    })
+    await touch('touchStart', [x - 30])
+    await touch('touchStart', [x - 30, x + 30])
+    await touch('touchMove', [x - 53, x + 53])
+    await touch('touchCancel', [])
+    await page.waitForFunction(() => Number(document.querySelector('#world').dataset.zoom) > 1.5)
+    await page.waitForTimeout(520)
+    assert.ok(await card.isHidden(), 'pinch opened a card')
+    assert.ok(await page.locator('.plate').last().evaluate(el =>
+      !el.getContext('2d').getImageData(0, 0, el.width, el.height).data.some(n => n)), 'pinch triggered survey')
+    // A queued frame can be timestamped before a newly received survey click.
+    await page.locator('[data-act=survey]').evaluate(button => {
+      const start = performance.now() + 100
+      performance.now = () => start
+      try { button.click() } finally { delete performance.now }
+    })
+    await page.waitForTimeout(180)
+    assert.deepEqual(failures, [], 'survey failed on an earlier frame timestamp')
+    await page.tap('[data-act=survey]')
+    await page.waitForFunction(() => {
+      const overlay = document.querySelectorAll('.plate')[1]
+      return overlay.getContext('2d').getImageData(0, 0, overlay.width, overlay.height).data
+        .reduce((n, v, i) => n + Number(i % 4 === 3 && !!v), 0) > 1000
+    })
+    assert.ok(await card.isHidden(), 'survey opened a card')
+    await page.touchscreen.tap(x, y)
+    await page.waitForSelector('#world[data-card=open]')
+    await page.waitForTimeout(500)
+    await idle('reading')
+    const record = () => page.getAttribute('#cassette article', 'data-id')
+    const first = await record()
+    const swipe = async (dx, end) => {
+      await touch('touchStart', [x])
+      await touch('touchMove', [x + dx])
+      await touch(end, [])
+    }
+    await swipe(100, 'touchCancel')
+    await swipe(14, 'touchEnd')
+    assert.equal(await record(), first, 'a cancelled or short swipe turned the page')
+    await swipe(-100, 'touchEnd')
+    await page.waitForSelector('#cassette:not([inert])')
+    assert.notEqual(await record(), first)
+    await swipe(100, 'touchEnd')
+    await page.waitForSelector('#cassette:not([inert])')
+    assert.equal(await record(), first)
+    await page.tap('[data-act=eject]')
+    await page.waitForSelector(closed)
+    await page.tap('nav a[href="#focus"]')
+    await page.waitForSelector('#world[data-form=turbine][data-fold=done]')
+    await idle('focus standby')
+    await page.tap('.rotor-time button')
+    await page.waitForSelector('#world[data-phase=running]')
+    await page.tap('.rotor-time button')
+    await page.waitForSelector('#world[data-phase=paused]')
+    await page.waitForTimeout(1300)
+    await idle('focus paused')
+    await page.tap('nav a[href="#home"]')
+    await page.waitForSelector('body[data-view=home]')
+    await idle('home')
+
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } })
+    const touchTargets = buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)
+    const periodButtons = page.locator('.period-modes:visible button')
+    await page.tap('.home-dashboard [data-period=week]')
+    assert.ok(await periodButtons.evaluateAll(touchTargets), 'workspace period button shrank on selection')
+    await page.goto(`${url}?demo=1#notes`)
+    await page.waitForSelector(closed)
+    const fits = el => el.scrollWidth <= el.clientWidth + 1
+    assert.ok(await page.locator('.figure').evaluate(fits), 'inspection tools overflow at 320px')
+    await page.tap('#panel [data-period=month]')
+    assert.ok(await periodButtons.evaluateAll(touchTargets), 'panel period button shrank on selection')
+    assert.ok(await page.locator('.lens-controls button,.slip > [data-act=extract]').evaluateAll(touchTargets))
+    await page.locator('.slip > [data-act=extract]').last().tap()
+    await page.waitForSelector('#world[data-card=open]')
+    assert.ok(await page.locator('#cassette button').evaluateAll(touchTargets))
+    const selected = await record()
+    await page.tap('#cassette [data-act=edit]')
+    await page.fill('#editor textarea', '长随记\n' + '纵向滚动测试\n'.repeat(60))
+    await page.tap('#editor [type=submit]')
+    assert.ok(await page.evaluate(() => document.querySelector('#toast').getBoundingClientRect().bottom <=
+      document.querySelector('nav').getBoundingClientRect().top), 'toast overlaps navigation in the safe area')
+    const text = await page.locator('.paper-text').boundingBox()
+    const drag = (type, offset) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: offset === undefined ? [] : [{ x: 160, y: text.y + 90 - offset, id: 0 }]
+    })
+    await drag('touchStart', 0)
+    await drag('touchMove', 30)
+    await drag('touchMove', 70)
+    await drag('touchEnd')
+    await page.waitForFunction(() => document.querySelector('.paper-text').scrollTop > 0)
+    assert.equal(await record(), selected)
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
+    await cdp.detach()
+    for (const width of [900, 901, 1119, 1120, 1440, 1920, 320]) {
+      await page.setViewportSize({ width, height: 680 })
+      await page.waitForFunction(() => {
+        const box = document.querySelector('#cassette').getBoundingClientRect()
+        const world = document.querySelector('#world').getBoundingClientRect()
+        return Math.abs(box.x + box.width / 2 - world.x - world.width / 2) < 1 && box.width > 280
+      })
+      assert.equal(await record(), selected)
+      assert.ok(await page.locator('.paper-head').evaluate(fits))
+      assert.ok(await page.locator('.paper-foot').evaluate(fits))
+    }
+    assert.deepEqual(failures, [])
+  } finally {
+    await page.close()
+  }
+}

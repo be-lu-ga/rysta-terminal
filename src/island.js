@@ -1,17 +1,26 @@
 import * as T from 'three'
+import { buildField } from './engine/field.js'
+import { pigment } from './vendor/yhmx/architecture/pigment.js'
 
 export const stations = [
   { name: '青岚观测站', code: 'QINGLAN', land: [0x87b996, 0xaccb8e, 0x567f75], stone: 0x9aaea6,
-    trees: [0x145c51, 0x28836c, 0x539574, 0x215f5c], sea: 0x45bebc },
+    trees: [0x145c51, 0x28836c, 0x539574, 0x215f5c], sea: 0x45bebc,
+    ring: { radius: 1.91, shell: 0x28444b, guide: 0x779297, taskIdle: 0x236571, focusIdle: 0x28444b,
+      phase: -.025, drift: .012 } },
   { name: '赤峡研究所', code: 'CHIXIA', land: [0xe4ad72, 0xf2ce91, 0xc4724c], stone: 0xb16b53,
-    trees: [0x597165, 0x648774, 0x69885b, 0xa39f52], sea: 0x389da2 },
+    trees: [0x597165, 0x648774, 0x69885b, 0xa39f52], sea: 0x389da2,
+    ring: { radius: 1.76, shell: 0x3c353b, guide: 0x9c8074, taskIdle: 0x6d5148, focusIdle: 0x342c32,
+      phase: .08, drift: -.018 } },
   { name: '霁雪中继站', code: 'JIXUE', land: [0xe3f4ff, 0xdbe8ed, 0xb6c9dc], stone: 0x889aaf,
-    trees: [0x1c4856, 0x427186, 0x38647a, 0x284e61], sea: 0x73c9d7 }
+    trees: [0x1c4856, 0x427186, 0x38647a, 0x284e61], sea: 0x73c9d7,
+    ring: { radius: 1.91, shell: 0x29434f, guide: 0x88a6b4, taskIdle: 0x326d7d, focusIdle: 0x263b4a,
+      phase: -.12, drift: .02 } }
 ]
 const tau = Math.PI * 2
 const { cos, sin } = Math
-const white = 0xf5f7f4, light = 0xd2e0dc, dark = 0x28444b, glass = 0x236571
-const orange = 0xff5918, steel = 0x779297
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v))
+const white = 0xf5f5f3, light = 0xe3e6e5, dark = 0x171819, glass = 0x344046
+const orange = 0xb67b5c, steel = 0x777a7d
 const vec = (x, y, z) => new T.Vector3(x, y, z)
 const up = vec(0, 1, 0)
 function group(parent, x = 0, y = 0, z = 0) {
@@ -175,7 +184,7 @@ function terrain(layer, base, paint, index) {
   return elevation
 }
 
-function observatory(layer, paint, index) {
+function buildings(layer, paint) {
   const k = kit(layer, paint)
   const { cylinder, pole, box } = k
   function building(x, y, z, w, h, d) {
@@ -209,27 +218,47 @@ function observatory(layer, paint, index) {
     pole(light, vec(x, 1.1, -.42), vec(x * 1.24, .05, .38), .104)
   }
   k.bake()
-  const halo = group(layer, .36, 2.04, -.5)
-  halo.rotation.set(-.12, -.38, -.12)
-  const arch = kit(halo, paint)
-  const radius = index === 1 ? 1.76 : 1.91
-  const lights = []
-  const band = (r, tube, color, z, angle = 0, length = tau) => {
+}
+
+function observatory(layer, paint, index, field) {
+  const halo = field ? group(layer, -.12, 2.02, -1.32) : group(layer, .36, 2.04, -.5)
+  halo.rotation.set(-.12, field ? -.16 : -.38, -.12)
+  const ring = stations[field ? [2, 0, 1][index] : index].ring
+  const radius = ring.radius
+  const shellAxis = group(halo)
+  const taskAxis = group(halo)
+  const focusAxis = group(halo)
+  const armAxis = group(halo)
+  shellAxis.rotation.z = ring.phase
+  taskAxis.rotation.z = .035
+  focusAxis.rotation.z = -.08
+  armAxis.rotation.z = .16
+  const arch = kit(shellAxis, paint)
+  const taskLights = []
+  const focusLights = []
+  const band = (parent, r, tube, color, z, angle = 0, length = tau) => {
     const mesh = new T.Mesh(new T.TorusGeometry(r, tube, 8, Math.ceil(144 * length / tau), length),
       new T.MeshStandardMaterial({ color }))
     mesh.rotation.z = angle
     mesh.position.z = z
     mesh.receiveShadow = mesh.castShadow = true
-    halo.add(mesh)
+    parent.add(mesh)
     return mesh
   }
-  band(radius, .126, dark, 0)
-  band(radius - .174, .036, glass, .012)
-  band(radius + .162, .025, steel, -.13)
-  band(radius + .032, .069, white, -.185)
-  for (let i = 0; i < 12; i++) {
-    const start = i * tau / 12
-    lights.push(band(radius - .17, .029, 0x6af6cb, .062, start, tau / 12 - .032).material)
+  const shellBand = band(shellAxis, radius, .136, ring.shell, 0)
+  const outerGuideBand = band(shellAxis, radius + .182, .018, ring.guide, -.14)
+  const innerGuideBand = band(shellAxis, radius - .18, .018, light, .15)
+  band(focusAxis, radius - .174, .036, glass, .012)
+  band(taskAxis, radius + .162, .025, steel, -.13)
+  band(taskAxis, radius + .032, .069, white, -.185)
+  band(focusAxis, radius - .292, .014, steel, -.025)
+  const segmentCount = 24
+  for (let i = 0; i < segmentCount; i++) {
+    const start = i * tau / segmentCount
+    taskLights.push(band(taskAxis, radius - .17, .029, 0x005d64, .062,
+      start, tau / segmentCount - .014).material)
+    focusLights.push(band(focusAxis, radius - .29, .025, 0x28444b, .026,
+      start, tau / segmentCount - .014).material)
   }
   for (let i = 0; i < 144; i++) {
     const a = i / 144 * tau
@@ -246,8 +275,63 @@ function observatory(layer, paint, index) {
     }
     if (i % 3 === 0) arch.box(steel, at(radius - .125, 0), [.105, .019, .19], rot)
   }
+  for (let i = 0; i < 12; i++) {
+    const a = i * tau / 12
+    const rot = [0, 0, a]
+    const outer = vec((radius + .18) * cos(a), (radius + .18) * sin(a), -.12)
+    const inner = vec((radius - .17) * cos(a), (radius - .17) * sin(a), .14)
+    arch.pole(i % 3 === 0 ? orange : ring.guide, outer, inner, i % 3 === 0 ? .026 : .019)
+    if (i % 3 === 0) arch.box(orange, [outer.x, outer.y, -.118], [.16, .045, .035], rot)
+  }
   arch.bake()
-  return lights
+  const arm = kit(armAxis, paint)
+  arm.pole(steel, vec(radius + .03, 0, .02), vec(radius - .58, .01, .13), .041)
+  arm.pole(dark, vec(radius - .58, .01, .13), vec(radius - .94, .01, -.12), .054)
+  arm.cylinder(orange, [radius + .03, 0, .02], .082, .064, [Math.PI / 2, 0, 0])
+  arm.cylinder(white, [radius - .58, .01, .13], .092, .06, [Math.PI / 2, 0, 0])
+  arm.cylinder(orange, [radius - .94, .01, -.12], .07, .052, [Math.PI / 2, 0, 0])
+  arm.box(orange, [radius - .99, .01, -.13], [.18, .075, .13], [0, 0, -.28])
+  arm.box(white, [radius - .52, .075, .14], [.25, .11, .14], [0, 0, .34])
+  arm.bake()
+  let focusActive = false
+  let focusRunning = false
+  let taskValue = 0, focusRemaining = 0, night = false
+  const setSegments = (segments, fraction, active, idle, glow = active) => {
+    const amount = clamp(fraction, 0, 1) * segments.length
+    segments.forEach((material, i) => {
+      const level = clamp(amount - i, 0, 1)
+      material.color.setHex(level ? active : idle)
+      material.emissive.setHex(level ? glow : idle)
+      material.emissiveIntensity = level ? .22 + level * .72 : night ? .15 : .08
+    })
+  }
+  const repaintSegments = () => {
+    setSegments(taskLights, taskValue, 0xcbb594, ring.taskIdle)
+    setSegments(focusLights, focusActive ? focusRemaining : 0, focusRunning ? orange : 0x88afbb, ring.focusIdle)
+  }
+  return {
+    progress(value, remaining, active, running) {
+      taskValue = clamp(value, 0, 1)
+      focusRemaining = clamp(remaining, 0, 1)
+      focusActive = !!active
+      focusRunning = !!running
+      repaintSegments()
+    },
+    setNight(value) {
+      night = !!value
+      for (const material of [shellBand.material, outerGuideBand.material, innerGuideBand.material]) {
+        material.emissive.setHex(material.color.getHex())
+        material.emissiveIntensity = night ? .11 : 0
+      }
+      repaintSegments()
+    },
+    animate(time) {
+      shellAxis.rotation.z = ring.phase + time * ring.drift
+      taskAxis.rotation.z = .035 + time * .028
+      focusAxis.rotation.z = -.08 - time * (focusRunning ? .19 : .032)
+      armAxis.rotation.z = .16 + time * (focusActive ? .12 : .035)
+    }
+  }
 }
 
 function windmill(parent, paint, x, y, z, size) {
@@ -317,39 +401,55 @@ function railway(parent, paint, index) {
   })
 }
 
-export function makeIsland(index) {
+export function makeIsland(index, field = false) {
   const root = new T.Group()
-  const base = group(root), land = group(root), lab = group(root), rails = group(root)
-  const paint = new T.MeshStandardMaterial({ flatShading: true, roughness: .72 })
-  const height = terrain(land, base, paint, index)
-  const lights = observatory(lab, paint, index)
-  const train = railway(rails, paint, index)
-  const mills = [[-3.24, -.36, .91], [3, -.55, 1.08], [3.56, -.13, .69]]
-    .map(([x, z, s]) => windmill(land, paint, x, height(x, z) - .12, z, s))
+  const lab = group(root)
+  const paint = pigment()
+  paint.vertexColors = false // The kit supplies instance colors, not vertex colors.
+  paint.side = T.FrontSide
+  paint.flatShading = true
+  const observatoryModel = observatory(lab, paint, index, field)
+  const landscape = field ? buildField(root, index) : classic()
+  function classic() {
+    const base = group(root), land = group(root), rails = group(root)
+    const height = terrain(land, base, paint, index)
+    buildings(lab, paint)
+    const train = railway(rails, paint, index)
+    const mills = [[-3.24, -.36, .91], [3, -.55, 1.08], [3.56, -.13, .69]]
+      .map(([x, z, s]) => windmill(land, paint, x, height(x, z) - .12, z, s))
+    return {
+      anchors: [[lab, vec(.36, 3.92, -.5)], [lab, vec(1.7, 1.4, 1)],
+        [land, vec(-2.1, 1.16, .44)], [base, vec(1.8, -.74, 2.94)]],
+      animate(time, spread) {
+        base.position.y = -1.1 * spread
+        rails.position.y = .87 * spread
+        mills.forEach((m, i) => { m.rotation.z = i * 1.3 + time * (.7 + i * .09) })
+        train(-4.8 + time * .44)
+      }
+    }
+  }
   return {
-    root,
-    anchors: [[lab, vec(.36, 3.92, -.5)], [lab, vec(1.7, 1.4, 1)],
-      [land, vec(-2.1, 1.16, .44)], [base, vec(1.8, -.74, 2.94)]],
-    progress(value, focus) {
-      lights.forEach((material, i) => {
-        material.emissive.set(focus ? 0xff721d : i < value * 12 ? 0x00e9ac : 0x005d64)
-      })
+    root, anchors: landscape.anchors,
+    progress(value, remaining, active, running) {
+      observatoryModel.progress(value, remaining, active, running)
     },
     animate(time, spread) {
-      base.position.y = -1.1 * spread
-      rails.position.y = .87 * spread
-      lab.position.y = 1.75 * spread
-      mills.forEach((m, i) => { m.rotation.z = i * 1.3 + time * (.7 + i * .09) })
-      train(-4.8 + time * .44)
+      lab.position.y = (field ? 1.16 : 1.75) * spread
+      landscape.animate(time, spread)
+      observatoryModel.animate(time)
+    },
+    setNight(value) {
+      observatoryModel.setNight(value)
     },
     dispose() {
-      const materials = new Set()
+      const materials = new Set(), geometries = new Set()
       root.traverse(mesh => {
-        if (!mesh.isMesh) return
-        mesh.geometry.dispose()
-        materials.add(mesh.material)
+        if (mesh.geometry) geometries.add(mesh.geometry)
+        if (mesh.isReflector) mesh.dispose()
+        else if (mesh.material) materials.add(mesh.material)
         if (mesh.isInstancedMesh) mesh.dispose()
       })
+      geometries.forEach(g => g.dispose())
       materials.forEach(m => m.dispose())
     }
   }

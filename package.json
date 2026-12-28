@@ -1,13 +1,13 @@
 {
-  "name": "pirten-terminal",
-  "version": "0.1.0",
+  "name": "rysta-digital-terminal",
+  "version": "0.2.0",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4317 --strictPort",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4318 --strictPort",
-    "test": "node --test tests/logic.test.js",
+    "test": "node --test tests/*.test.js",
     "test:ui": "node tests/browser.mjs",
     "test:model": "node tests/model.mjs"
   },

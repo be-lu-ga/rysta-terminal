@@ -1,214 +1,404 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
-import { key } from '../src/data.js'
+import { editing } from './editing.mjs'
+import { journey } from './journey.mjs'
+import { gestures } from './gestures.mjs'
+import { ledgerChecks } from './ledger.mjs'
+import { assistantChecks, smartCaptureChecks } from './assistant.mjs'
+import { reviewChecks } from './review.mjs'
+import { growthChecks, growthFallback } from './growth.mjs'
+import { storedRaw } from './storage-helper.mjs'
+import { storageChecks } from './storage.mjs'
+import { periodChecks, periodMotion, zoomFilters } from './periods.mjs'
 
 const url = process.env.BASE_URL || 'http://127.0.0.1:4317/'
 const browser = await chromium.launch({
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'msedge' }),
   args: ['--enable-unsafe-swiftshader']
 })
-await mkdir('.work', { recursive: true })
 const errors = []
-async function open(width, height, mobile = false) {
-  const page = await browser.newPage({ viewport: { width, height }, isMobile: mobile, hasTouch: mobile })
+
+async function open(viewport, hash = '', mobile = false) {
+  const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile })
   page.setDefaultTimeout(10000)
   page.on('pageerror', error => errors.push(error.message))
-  page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
-  await page.goto(url)
-  await page.waitForSelector('#world[data-ready]')
-  await page.evaluate(() => document.fonts.ready)
-  await page.waitForTimeout(600)
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  await page.goto(`${url}${hash}`)
+  await page.waitForSelector('body[data-view]')
   return page
 }
-const state = p => p.evaluate(k => JSON.parse(localStorage.getItem(k)), key)
-async function frame(page, name) {
-  const canvas = page.locator('#world')
-  const clip = await canvas.boundingBox()
-  const image = await page.screenshot({ clip, scale: 'css',
-    style: '.left,.right,.station,.shadow,.orbit,.tools { visibility: hidden !important }' })
-  const stats = await page.evaluate(async base64 => {
-    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${base64}`)).blob())
-    const c = document.createElement('canvas')
-    const w = c.width = bitmap.width, h = c.height = bitmap.height
-    const ctx = c.getContext('2d')
-    ctx.drawImage(bitmap, 0, 0)
-    const data = ctx.getImageData(0, 0, w, h).data
-    let left = w, right = 0, top = h, bottom = 0, count = 0, orange = 0
-    const samples = []
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4
-        if (x % 4 === 0 && y % 4 === 0) samples.push(data[i])
-        if (data[i] > 175 && data[i] > data[i + 1] * 1.55) orange++
-        if (data[i + 1] - data[i] < 28 && data[i] - data[i + 2] < 50) continue
-        count++
-        left = Math.min(x, left); right = Math.max(x, right)
-        top = Math.min(y, top); bottom = Math.max(y, bottom)
-      }
-    }
-    return { ratio: count / (w * h), orange, margins: [left, w - right, top, h - bottom], samples }
-  }, image.toString('base64'))
-  const { samples, ...report } = stats
-  console.log(name, report)
-  assert.ok(stats.ratio > .023 && stats.orange > 22, `blank model: ${name}`)
-  assert.ok(Math.min(...stats.margins) > 1, `clipped model: ${name}`)
-  return samples
+
+async function home(page, name, cold = true) {
+  await page.waitForSelector('.home-dashboard')
+  await page.waitForFunction(() => document.querySelector('#world').dataset.ready === undefined)
+  if (cold) {
+    const sceneLoads = await page.evaluate(() => performance.getEntriesByType('resource')
+      .map(entry => new URL(entry.name).pathname)
+      .filter(path => /\/(?:scene|island|field|three)(?:[-.]|$)/.test(path)))
+    assert.deepEqual(sceneLoads, [], 'workspace loaded the 3D modules')
+  }
+  await page.evaluate(() => document.fonts.ready)
+  await page.evaluate(() => Promise.all(document.querySelector('.home-dashboard').getAnimations({ subtree: true })
+    .filter(a => a.animationName === 'home-rise').map(a => a.finished)))
+  const state = await page.evaluate(() => ({
+    view: document.body.dataset.view,
+    world: getComputedStyle(document.querySelector('#world')).display,
+    dashboard: getComputedStyle(document.querySelector('.home-dashboard')).display,
+    cards: document.querySelectorAll('.home-card').length,
+    timer: !!document.querySelector('#timer .time-left')?.offsetWidth,
+    overlap: innerWidth <= 900 && document.querySelector('.home-dashboard').getBoundingClientRect().bottom >
+      document.querySelector('.tasks').getBoundingClientRect().top,
+    sceneTools: !!document.querySelector('.tools').offsetWidth,
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  }))
+  assert.deepEqual(state, { view: 'home', world: 'none', dashboard: 'grid', cards: 4,
+    timer: true, overlap: false, sceneTools: false, overflow: 0 })
+  await page.screenshot({ path: `.work/${name}-workspace.png`, fullPage: true })
 }
-function difference(a, b) {
-  assert.equal(a.length, b.length)
-  return a.filter((value, i) => Math.abs(b[i] - value) > 20).length
+
+async function focus(page, name) {
+  await page.goto(`${url}#focus`)
+  await page.waitForSelector('body[data-view=focus] #world[data-ready]')
+  await page.waitForSelector('#world[data-dial=true]')
+  const state = await page.evaluate(() => ({
+    times: [...document.querySelectorAll('.time-left')].filter(el => {
+      const style = getComputedStyle(el)
+      return style.display !== 'none' && el.getBoundingClientRect().width > 0
+    }).map(el => el.textContent),
+    play: [...document.querySelectorAll('[data-act=play]')].filter(el => {
+      const style = getComputedStyle(el)
+      return style.display !== 'none' && el.getBoundingClientRect().width > 0
+    }).length,
+    railHasTime: !!document.querySelector('.focus-rail .time-left'),
+    panelTimerMarkup: document.querySelector('#panel .time-left')?.textContent || '',
+    panelSetting: !!document.querySelector('.focus-panel-setting'),
+    minutes: [...document.querySelectorAll('[data-act=minutes]')].filter(el => {
+      const style = getComputedStyle(el)
+      return style.display !== 'none' && el.getBoundingClientRect().width > 0
+    }).length,
+    history: document.querySelector('.entries h3')?.textContent || '',
+    overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth
+  }))
+  assert.deepEqual(state, {
+    times: ['25:00'], play: 1, railHasTime: false, panelTimerMarkup: '',
+    panelSetting: true, minutes: 1, history: '已完成的专注', overflow: 0
+  })
+  await page.click('.rotor-time button')
+  await page.waitForSelector('#world[data-phase=running]')
+  await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true })
 }
-async function layout(p) {
-  const sizes = await p.evaluate(() => {
+
+async function wings(page) {
+  return page.evaluate(() => {
     const rect = s => document.querySelector(s).getBoundingClientRect()
-    const overlap = (a, b) => a.x < b.right && a.right > b.x && a.y < b.bottom && a.bottom > b.y
+    const left = rect('.port .slip'), right = rect('.entries > .slip'), world = rect('#world')
+    return { left: left.right, right: right.left, center: world.x + world.width / 2, width: world.width }
+  })
+}
+
+async function checkRetreat(page, action) {
+  const rest = await wings(page)
+  await action()
+  await page.waitForSelector('#world:is(.reading,.magnified)')
+  const motion = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.slip')]
+    return rows.map(row => row.getAnimations().find(a => a.transitionProperty === 'transform'))
+      .filter(Boolean).map(a => a.effect.getTiming().delay)
+  })
+  assert.ok(new Set(motion).size > 1, 'side lists vanished without a staggered retreat')
+  await page.waitForSelector('#panel .slip', { state: 'hidden' })
+  const away = await wings(page)
+  assert.ok(rest.left - away.left > 100 && away.right - rest.right > 100, 'lists did not separate')
+}
+
+async function checkReadingSpace(page) {
+  const result = await page.evaluate(() => {
+    const world = document.querySelector('#world')
+    const box = world.getBoundingClientRect()
+    const controls = document.querySelector('#panel .panel-controls').getBoundingClientRect()
+    const sheet = document.querySelector('#cassette').getBoundingClientRect()
+    const y = box.top + box.height / 2
     return {
-      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      collision: [['.notes', '.focus'], ['.time-block', '.tasks'], ['.station', '#command'], ['header', '.time-block']]
-        .filter(([a, b]) => overlap(rect(a), rect(b)))
+      width: box.width, expected: innerWidth, buffer: world.width,
+      centered: Math.abs(sheet.x + sheet.width / 2 - innerWidth / 2) < 1,
+      clear: [60, innerWidth - 60].every(x => document.elementFromPoint(x, y) === world),
+      toolbar: controls.top >= document.querySelector('header').getBoundingClientRect().bottom &&
+        controls.bottom <= box.top && controls.left >= 0 && controls.right <= innerWidth
     }
   })
-  assert.deepEqual(sizes, { overflow: 0, collision: [] })
+  assert.ok(result.width === result.expected && result.buffer === result.width && result.centered &&
+    result.clear && result.toolbar, `pickup blocked by sidebars: ${JSON.stringify(result)}`)
 }
-async function checkScene(p, name) {
-  await layout(p)
-  await p.screenshot({ path: `.work/${name}.png` })
-  const before = await frame(p, name)
-  await p.waitForTimeout(680)
-  const after = await frame(p, name + '-moving')
-  assert.ok(difference(before, after) > 15, 'animation stopped')
-  const r = await p.locator('#world').boundingBox()
-  const x = r.x + r.width * .52, y = r.y + r.height * .52
+
+async function previewNote(page) {
+  await page.click('nav a[href="#notes"]')
+  await page.waitForSelector('#world[data-form=archive][data-fold=done][data-card=closed]')
+  const rest = await wings(page)
+  const row = page.locator('.port .slip').first()
+  const box = await row.boundingBox()
+  await page.mouse.move(box.x + box.width - 2, box.y + 16)
+  await page.waitForSelector('#cassette[inert]:visible')
+  await page.waitForSelector('#world[data-card=open]')
+  assert.equal(await page.locator('#cassette :focus').count(), 0)
+  const preview = await wings(page)
+  assert.equal(preview.left, rest.left, 'hover preview moved its own trigger')
+  assert.ok(preview.right > rest.right + 16)
+  await checkRetreat(page, () => row.locator('[data-act=extract]').click())
+  await page.waitForSelector('#cassette:not([inert]):visible')
+  await checkReadingSpace(page)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#world[data-card=closed]')
+  await page.waitForFunction(() => [...document.querySelectorAll('.slip')].every(row => getComputedStyle(row).transform === 'none'))
+  assert.deepEqual(await wings(page), rest)
+  await page.mouse.move(10, 10)
+  const viewport = page.viewportSize()
+  await page.setViewportSize({ width: 1000, height: 820 })
+  const single = await page.locator('#world').boundingBox()
+  const trigger = page.locator('.slip > [data-act=extract]').first()
+  await trigger.press('Enter')
+  const search = page.locator('.search input')
+  await search.fill('记')
+  await page.waitForSelector('#cassette:not([inert]):visible')
+  assert.ok(await search.evaluate(el => el === document.activeElement), 'pickup stole focus from the search field')
+  await checkReadingSpace(page)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#world[data-card=closed]')
+  assert.deepEqual(await page.locator('#world').boundingBox(), single)
+  await page.setViewportSize(viewport)
+}
+
+async function inspectModel(page, name) {
+  await page.click('.home-card-tasks')
+  await page.waitForSelector('#world[data-form=mobius][data-intro=done]')
+  const box = await page.locator('#world').boundingBox()
+  const x = box.x + box.width / 2, y = box.y + box.height / 2
+  const snap = async phase => {
+    const png = await page.screenshot({ path: `.work/${name}-${phase}.png`, clip: box, scale: 'css' })
+    return page.evaluate(async bytes => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))]))
+      const canvas = document.createElement('canvas')
+      canvas.width = 160
+      canvas.height = 120
+      const ctx = canvas.getContext('2d')
+      ctx.drawImage(image, 0, 0, 160, 120)
+      return Array.from(ctx.getImageData(0, 0, 160, 120).data.filter((_, i) => i % 4 === 0))
+    }, png.toString('base64'))
+  }
+  const start = await snap('rest')
+  assert.ok(start.filter(n => n < 210).length > 350, `blank model: ${name}`)
+  const paper = await page.evaluate(() => {
+    const c = document.querySelector('.plate')
+    const { data } = c.getContext('2d').getImageData(0, 0, c.width, c.height)
+    let opaque = 0, blue = 0
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 128) opaque++
+      if (data[i + 3] > 48 && data[i + 2] - data[i] > 32) blue++
+    }
+    const center = c.getContext('2d').getImageData(c.width * .1, c.height * .1, c.width * .8, c.height * .8)
+    return { coverage: opaque / (c.width * c.height), blue, clear: !center.data.some((n, i) => i % 4 === 3 && n) }
+  })
+  assert.ok(paper.coverage < .01 && !paper.blue && paper.clear, `dominant backdrop: ${JSON.stringify(paper)}`)
+  await page.screenshot({ path: `.work/${name}-tasks.png` })
+  await page.click('[data-act=loupe]')
+  await page.mouse.move(x, y)
+  await page.waitForSelector('.loupe:visible')
+  const loupe = page.locator('.loupe')
+  assert.ok(await loupe.evaluate(c => {
+    const { data } = c.getContext('2d').getImageData(80, 80, 160, 160)
+    return data.some((v, i) => i % 4 === 0 && v < 180)
+  }), 'loupe missed the metallic crossing')
+  await page.screenshot({ path: `.work/${name}-loupe.png` })
   if (name === 'mobile') {
-    const cdp = await p.context().newCDPSession(p)
-    const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points })
-    await touch('touchStart', [{ x, y }])
-    await touch('touchMove', [{ x: x + 71, y }])
-    await touch('touchEnd', [])
+    await page.touchscreen.tap(box.x + box.width * .95, y)
+    await page.waitForFunction(right => Math.abs(document.querySelector('.loupe').getBoundingClientRect().right - right) < 1,
+      box.x + box.width)
+    assert.ok(await page.locator('#cassette').isHidden())
+  }
+  await page.click('[data-act=loupe]')
+  await page.mouse.move(box.x + 3, box.y - 2)
+  const zoom = () => page.locator('#world').getAttribute('data-zoom').then(Number)
+  if (name === 'desktop') {
+    await page.mouse.move(x, y)
+    await page.waitForSelector('#leaders g.linked')
+    const labels = await page.evaluate(() => {
+      const css = s => getComputedStyle(document.querySelector(s))
+      return [css('.forms a[aria-current] svg').color === css('.forms a[aria-current]').color,
+        css('.figure .bars').backgroundColor === 'rgba(0, 0, 0, 0)',
+        css('#leaders .linked circle').fill !== css('nav a[aria-current] svg').backgroundColor]
+    })
+    await checkRetreat(page, () => page.mouse.wheel(0, -165))
+    await page.waitForTimeout(650)
+    assert.deepEqual({ labels, zoomed: await zoom() > 1.25 },
+      { labels: [true, true, true], zoomed: true }, 'neon labels or wheel ignored')
+    assert.ok(await page.evaluate(() => {
+      const canvas = document.querySelector('#world')
+      const { left, right, y, height } = canvas.getBoundingClientRect()
+      return left < 1 && right >= innerWidth - 1 && !document.querySelector('#leaders g') &&
+        [60, innerWidth - 60].every(x => document.elementFromPoint(x, y + height / 2) === canvas)
+    }), 'zoom is still confined between the sidebars')
   } else {
-    await p.mouse.move(x, y)
-    await p.mouse.down()
-    await p.mouse.move(x + 97, y, { steps: 4 })
-    await p.mouse.up()
+    const cdp = await page.context().newCDPSession(page)
+    const pinch = (type, gap) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: gap ? [-1, 1].map((sign, id) => ({ x: x + sign * gap, y, id })) : []
+    })
+    await pinch('touchStart', 40)
+    await pinch('touchMove', 67)
+    await pinch('touchEnd')
+    await page.waitForTimeout(150)
+    assert.ok(await zoom() > 1.5, 'pinch ignored')
+    assert.ok(await page.locator('#cassette').isHidden())
+    await cdp.detach()
   }
-  await p.waitForTimeout(540)
-  const turned = await frame(p, name + '-turned')
-  assert.ok(difference(after, turned) > after.length * .06, 'orbit did not respond')
-  await p.click('[data-act=reset]')
-  await p.click('[data-act=next]')
-  assert.equal((await state(p)).settings.scene, 1)
-  await p.click('[data-act=prev]')
-  await p.keyboard.press('c')
-  await p.waitForSelector('.pins:not([hidden])')
-  await p.waitForTimeout(500)
-  await p.screenshot({ path: `.work/${name}-layers.png` })
-  await p.click('.pins a[href="#tasks"]')
-  await p.waitForSelector('#panel[open]')
-  await p.keyboard.press('Escape')
-  await p.keyboard.press('Escape')
+  const close = await snap('near')
+  assert.ok(start.filter((n, i) => Math.abs(n - close[i]) > 25).length > 600, 'unchanged projection')
+  const layerPixels = () => page.evaluate(() => Array.from(document.querySelectorAll('.plate'), el => {
+    const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height)
+    let pixels = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
+    return pixels
+  }))
+  const [print, empty] = await layerPixels()
+  assert.ok(print > 0 && !empty, 'missing registration marks or stale lock')
+  await page.click('[data-act=blueprint]')
+  await page.waitForSelector('[data-act=blueprint][aria-pressed=true]')
+  assert.equal(await page.locator('#world').evaluate(c => getComputedStyle(c).filter), 'none', 'drawing mode tints the model')
+  await page.evaluate(() => Promise.all([...document.querySelectorAll('.plate')].flatMap(c =>
+    c.getAnimations().map(animation => animation.finished))))
+  await page.screenshot({ path: `.work/${name}-blueprint.png` })
+  const [guides, projection] = await layerPixels()
+  assert.ok(guides > print && projection > 120, 'missing construction lines or live projection')
+  await page.click('[data-act=blueprint]')
+  const near = await zoom()
+  const rest = await wings(page)
+  if (name === 'desktop') {
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.waitForTimeout(850)
+    await page.mouse.up()
+    assert.ok((await layerPixels())[1] > 1200, 'missing long-press survey')
+    assert.ok(await page.locator('#cassette').isHidden())
+    await page.mouse.click(x, y)
+  } else await page.touchscreen.tap(x, y)
+  await page.waitForSelector('#world[data-card=open]')
+  const reading = await wings(page)
+  if (name === 'desktop') {
+    assert.deepEqual(reading, rest, 'hidden lists moved again during pickup')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('#world[data-card=moving]')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForTimeout(280)
+    assert.deepEqual(await wings(page), reading, 'wings bounced between pages')
+    await page.waitForSelector('#world[data-card=open]')
+  } else assert.deepEqual(reading, rest, 'stacked list shifted sideways')
+  await page.click('[data-act=eject]')
+  await page.waitForSelector('#world[data-card=closed]')
+  assert.deepEqual(await wings(page), rest, 'wings did not dock on return')
+  assert.equal(await zoom(), near)
+  await page.click('[data-act=fit]')
+  await page.waitForSelector('#world[data-zoom="1.00"]')
+  assert.deepEqual(await page.locator('#world').boundingBox(), box)
+  assert.ok(await page.locator('#panel').isVisible())
+  if (name === 'mobile') {
+    const cdp = await page.context().newCDPSession(page)
+    const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y }] : [] })
+    await touch('touchStart', x)
+    await touch('touchMove', x + 85)
+    await page.waitForTimeout(350)
+    const moved = await snap('drag')
+    assert.ok(start.filter((n, i) => Math.abs(n - moved[i]) > 25).length > 200)
+    await touch('touchEnd')
+    assert.ok(await page.locator('#cassette').isHidden())
+  } else {
+    const end = page.locator('#leaders g').first().locator('circle')
+    const before = Number(await end.getAttribute('cx'))
+    await page.locator('#panel .slip').first().hover()
+    await page.waitForSelector('#leaders g.linked')
+    await page.waitForFunction(x => Math.abs(document.querySelector('#leaders circle').cx.baseVal.value - x) > 1, before)
+    await page.mouse.move(x, y)
+    await page.waitForSelector('#panel .slip.linked')
+    const title = await page.textContent('#panel .linked .row-link span')
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.waitForSelector('#world[data-card=open]')
+    assert.equal(await page.textContent('.paper-title'), title)
+    await checkReadingSpace(page)
+    const png = await page.screenshot({ path: '.work/desktop-task-pickup.png' })
+    const sides = await page.evaluate(async ({ bytes, box }) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))]))
+      const ctx = document.createElement('canvas').getContext('2d')
+      return [0, box.x + box.width].map(x => {
+        ctx.drawImage(image, x, box.y, box.x, box.height, 0, 0, 80, 120)
+        return ctx.getImageData(0, 0, 80, 120).data.filter((v, i) => !(i % 4) && v < 210).length
+      })
+    }, { bytes: png.toString('base64'), box })
+    assert.ok(sides.every(n => n > 50), `no model in the old gutters: ${sides}`)
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#world[data-card=moving]')
+    assert.equal((await wings(page)).width, page.viewportSize().width, 'canvas collapsed before the sheet returned')
+    await page.waitForSelector('#world[data-card=closed]')
+    assert.deepEqual(await page.locator('#world').boundingBox(), box)
+    await page.waitForSelector('#leaders g')
+  }
+  await page.click('nav a[href="#home"]')
+  await page.waitForSelector('.home-card-ledger')
 }
-async function workflow(p) {
-  const click = s => p.click(s)
-  await click('#tasks .check')
-  await click('.tasks [data-act=add]')
-  await p.fill('[name=text]', '浏览器回归任务')
-  await click('#editor [type=submit]')
-  await p.reload()
-  await p.waitForSelector('#world[data-ready]')
-  assert.equal((await state(p)).tasks[0].text, '浏览器回归任务')
-  assert.equal((await state(p)).tasks[1].done, true)
-  await click('#timer [data-act=play]')
-  await p.reload()
-  await p.waitForSelector('#world[data-ready]')
-  assert.ok((await state(p)).timer.until > 0)
-  await click('#timer [data-act=play]')
-  assert.ok((await state(p)).timer.remaining < 1500000)
-  await click('#timer [data-act=restart]')
-  await click('[data-act=confirm]')
-  assert.equal((await state(p)).timer.remaining, 1500000)
-  await p.fill('#query', '记账 午餐 18.50')
-  await p.press('#query', 'Enter')
-  await p.waitForSelector('#editor[open]')
-  assert.equal((await state(p)).expenses.length, 0)
-  await click('[data-act=confirm]')
-  await click('nav [href="#expenses"]')
-  await p.waitForSelector('.expense-row')
-  assert.equal(await p.textContent('.total strong'), '¥18.50')
-  await click('.expense-row')
-  await p.fill('[name=amount]', '20.03')
-  await click('#editor [type=submit]')
-  assert.equal(await p.textContent('.total strong'), '¥20.03')
-  await p.keyboard.press('Escape')
-  await p.keyboard.press('j')
-  await click('#panel [data-act=add]')
-  await p.fill('[name=text]', '<strong>测试</strong>\n换行记录')
-  await click('#editor [type=submit]')
-  await p.fill('input[type=search]', '换行')
-  assert.equal(await p.locator('.entries .note-row').count(), 1)
-  assert.equal(await p.locator('.entries .note-row strong').count(), 0)
-  await p.keyboard.press('Escape')
-  if (await p.isVisible('#panel')) await p.keyboard.press('Escape')
-  const snapshot = await state(p)
-  await click('[data-act=settings]')
-  const download = p.waitForEvent('download')
-  await click('[data-act=export]')
-  const path = await (await download).path()
-  await p.setInputFiles('#restore', { name: 'bad.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
-  await p.waitForSelector('#toast.show:has-text("备份无效")')
-  assert.deepEqual(await state(p), snapshot)
-  await click('[data-act=samples]')
-  await click('[data-act=confirm]')
-  assert.ok((await state(p)).notes.length < snapshot.notes.length)
-  await click('[data-act=settings]')
-  await p.setInputFiles('#restore', path)
-  await click('[data-act=confirm]')
-  assert.deepEqual(await state(p), snapshot)
-  await p.route('http://127.0.0.1:11434/api/**', async route => {
-    const req = route.request()
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Content-Type' }
-    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
-    if (req.url().endsWith('tags')) {
-      return route.fulfill({ headers, json: { models: [{ name: 'test-chat' }, { name: 'test:cloud' }] } })
-    }
-    assert.ok(req.url().endsWith('chat'))
-    const body = req.postDataJSON()
-    assert.equal(body.model, 'test-chat')
-    assert.equal(body.stream, false)
-    assert.ok(!JSON.stringify(body).includes('浏览器回归任务'))
-    return route.fulfill({ headers, json: { message: { content: '<b>模拟回答</b>' } } })
-  })
-  await click('[data-act=assistant]')
-  await click('[data-act=model]')
-  await p.waitForSelector('[name=model]')
-  assert.equal(await p.locator('[name=model] option').count(), 1)
-  await p.fill('[name=question]', '帮我梳理一个新思路')
-  await click('#editor [type=submit]')
-  await p.waitForSelector('.model-result:has-text("模拟回答")')
-  assert.equal(await p.locator('.model-result b').count(), 0)
-  assert.deepEqual(await state(p), snapshot)
-  await p.keyboard.press('Escape')
-  await click('[data-act=theme]')
-  await p.screenshot({ path: '.work/dark.png' })
-  console.log('CRUD, focus, reload, assistant, search, restore and mock chat passed')
+
+async function demo(page, name) {
+  const saved = () => storedRaw(page)
+  const original = await saved()
+  await page.click('[data-act=settings]')
+  await page.click('#editor a[href="?demo=1"]')
+  await page.waitForSelector('.demo-exit')
+  await home(page, `${name}-demo`)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await page.textContent('#toast'), '')
+  assert.deepEqual(await page.locator('.home-card strong').allTextContents(), ['3 / 8', '60 MIN', '¥236.80', '08'])
+  await page.locator('#tasks .check').first().click()
+  assert.equal(await page.textContent('#home-task-count'), '4 / 8')
+  assert.equal(await saved(), original)
+  await page.reload()
+  await page.waitForSelector('.demo-exit')
+  assert.equal(await page.textContent('#home-task-count'), '3 / 8')
+  await inspectModel(page, name)
+  await page.click('.home-card-ledger')
+  await page.waitForSelector('#world[data-form=helix][data-intro=done]')
+  assert.equal(await page.locator('#panel .slip').count(), 10)
+  await page.locator('#panel [data-act=extract]').first().click()
+  await page.waitForSelector('#world[data-card=open]')
+  assert.equal(await page.textContent('.paper-title'), '食堂午餐')
+  if (name === 'desktop') await checkReadingSpace(page)
+  await page.screenshot({ path: `.work/${name}-reading.png` })
+  if (name === 'desktop') await previewNote(page)
+  await page.click('.demo-exit')
+  await page.waitForSelector('body[data-view=home]')
+  assert.equal(await saved(), original)
+  assert.equal(await page.textContent('#home-expense-total'), '¥0.00')
 }
+
 try {
-  const desktop = await open(1440, 900)
-  await checkScene(desktop, 'desktop')
-  await workflow(desktop)
-  for (const width of [1920, 1280, 1024, 920, 768]) {
-    await desktop.setViewportSize({ width, height: 768 })
-    await layout(desktop)
-  }
+  const desktop = await open({ width: 1440, height: 900 })
+  await home(desktop, 'desktop')
+  await demo(desktop, 'desktop')
+  await desktop.click('.home-action[href="#tasks"]')
+  await desktop.waitForSelector('body[data-view=tasks] #world[data-ready]')
+  assert.equal(await desktop.locator('.panel').isVisible(), true)
+  await focus(desktop, 'desktop')
+  await desktop.click('nav a[href="#home"]')
+  await home(desktop, 'desktop-return', false)
   await desktop.close()
-  const mobile = await open(390, 844, true)
-  await checkScene(mobile, 'mobile')
-  for (const width of [320, 375, 430]) {
-    await mobile.setViewportSize({ width, height: 760 })
-    await layout(mobile)
-  }
+
+  const mobile = await open({ width: 390, height: 844 }, '', true)
+  await home(mobile, 'mobile')
+  await demo(mobile, 'mobile')
+  await focus(mobile, 'mobile')
+  await mobile.close()
+
   assert.deepEqual(errors, [])
-  console.log('Desktop and touch layouts passed')
+  console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
+  for (const check of [periodChecks, periodMotion, zoomFilters, editing, journey, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks]) {
+    await check(browser, url)
+    console.log(`${check.name} passed`)
+  }
 } finally {
   await browser.close()
 }

@@ -1,35 +1,115 @@
 import '@fontsource-variable/space-grotesk'
-import './style.css'
-import { key, day, id, fresh, validate, pad, cents, newTimer, finishTimer, timeLeft, interpret } from './data.js'
-import { $, esc, icon, hydrate, heading, dashboard, entries, panelShell, renderTimer, editForm, settingsForm, modelForm, noteRow } from './ui.js'
+import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary } from './data.js'
+import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod } from './ui.js'
 import { ask, localModels, searchNotes } from './models.js'
-import { createScene } from './scene.js'
-import { stations } from './island.js'
+import { demoData } from './demo.js'
+import { mountGrowth } from './growth-view.js'
+import { loadSnapshot, readSnapshot, saveSnapshot, signalKey } from './storage.js'
 
+const demo = document.documentElement.dataset.demo === 'true'
+const growthShowcase = demo && new URLSearchParams(location.search).get('growth-demo') === '1'
 const panel = $('#panel'), editor = $('#editor'), toast = $('#toast')
-const filters = { task: 0, search: '', month: day().slice(0, 7) }
-let date = day(), current = '', scene, toastHandle, confirmAction, audio
-let raw, data, modelRequest, modelQuery = '', locked = false
+const filters = { task: 0, source: 'notes', search: '', category: '', ledgerReturn: null }
+const periods = {
+  home: { unit: 'overview' }, tasks: { unit: 'day' }, focus: { unit: 'day' },
+  expenses: { unit: 'month' }, notes: { unit: 'all' }
+}
+const card = $('#cassette')
+const leaders = $('#leaders')
+let rows = [], selected = -1, linked = null, revealHandle, previewHandle, swipe, pendingRead
+let date = day(), current = '', scene, toastHandle, confirmAction, audio, taskProgress = 0
+let raw, data, modelRequest, modelQuery = '', locked = false, sceneError = false, sceneReady
+let storageBackend = 'indexeddb', revision = 0, writeQueue = Promise.resolve(), ready = false
+let draft, pendingExit, returnFocus, restoring = false
+let pageUrl = location.href
+let taskPosition, taskTarget, failedArchive, finishPending = false
+let growth
 
-function alertUser(message) {
-  const el = toast
-  el.textContent = message
-  ;(editor.open ? editor : panel.open ? panel : document.body).append(el)
-  el.classList.add('show')
-  clearTimeout(toastHandle)
-  toastHandle = setTimeout(() => el.classList.remove('show'), 3000)
+function rangeFor(view = current || 'home') {
+  const { unit, anchor } = periods[view]
+  return periodRange(unit, anchor || date)
+}
+function setPeriod(unit, anchor) {
+  const view = current || 'home'
+  const previous = rangeFor()
+  const range = periodRange(unit, anchor || date)
+  if (unit === previous.unit && range.start === previous.start) return
+  const order = ['overview', 'day', 'week', 'month', 'all']
+  const direction = unit === previous.unit ? Math.sign(range.anchor.localeCompare(previous.anchor))
+    : Math.sign(order.indexOf(unit) - order.indexOf(previous.unit))
+  // An unpinned period follows the local clock at midnight.
+  periods[view] = inPeriod(date, range) ? { unit } : { unit, anchor }
+  if (current === 'expenses') {
+    filters.category = ''
+    filters.ledgerReturn = null
+  }
+  if (current === 'tasks') taskPosition = null
+  const transition = !data.settings.reduce && { unit, direction }
+  if (current) {
+    paintEntries(transition)
+    const port = panel.querySelector('.port')
+    if (port) port.scrollTop = 0
+  } else render()
+  if (transition) animatePeriod(current ? panel : $('.home-dashboard'), transition)
+}
+function turnPeriod(step) {
+  const { unit, anchor } = rangeFor()
+  const next = shiftPeriod(unit, anchor, step)
+  if (next) setPeriod(unit, next)
+}
+function entryDate() {
+  const range = rangeFor()
+  return current === 'focus' || inPeriod(date, range) ? date : range.anchor
 }
 
-function load() {
-  try {
-    raw = localStorage.getItem(key)
-    data = raw === null ? fresh(date, matchMedia('(prefers-reduced-motion: reduce)').matches) : validate(JSON.parse(raw))
-    if (raw === null) {
-      raw = JSON.stringify(data)
-      localStorage.setItem(key, raw)
+function alertUser(message, label, action) {
+  const el = toast
+  el.textContent = message
+  if (action) {
+    const button = document.createElement('button')
+    button.textContent = label
+    button.onclick = async () => {
+      el.classList.remove('show')
+      button.remove()
+      await action()
     }
+    el.append(button)
+  }
+  ;(editor.open ? editor : panel.matches(':modal') ? panel : document.body).append(el)
+  el.classList.add('show')
+  clearTimeout(toastHandle)
+  toastHandle = setTimeout(() => {
+    el.classList.remove('show')
+    el.querySelector('button')?.remove()
+  }, action ? 8000 : 3000)
+}
+
+function storageLabel() {
+  return storageBackend === 'indexeddb' ? '本地数据库' : '兼容存储'
+}
+
+async function load() {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+  if (demo) {
+    data = demoData(date, reduce)
+    $('.storage').hidden = true
+    $('.demo-exit').hidden = false
+    $('.home-footer-code').textContent = '演示数据 · 刷新后还原'
+    return
+  }
+  try {
+    const snapshot = await loadSnapshot()
+    storageBackend = snapshot.backend
+    revision = snapshot.revision
+    data = snapshot.data || fresh(date, reduce)
+    if (!snapshot.data) {
+      const saved = await saveSnapshot(data, storageBackend, revision)
+      revision = saved.revision
+      raw = saved.raw
+    } else raw = snapshot.raw
     locked = false
-    $('#storage').textContent = '本地存储'
+    $('#storage').textContent = storageLabel()
+    if (snapshot.warning) $('#storage').textContent = `${storageLabel()} · 降级`
   } catch {
     locked = true
     $('#storage').textContent = '只读模式'
@@ -39,45 +119,390 @@ function load() {
   }
 }
 
-function change(mutate, restore = false) {
+async function syncStorage() {
+  if (demo) return false
+  let snapshot
   try {
-    if (locked && !restore) throw Error('存档只读，请先恢复备份。')
-    const next = structuredClone(data)
-    mutate(next)
-    const json = JSON.stringify(validate(next))
-    if (localStorage.getItem(key) !== raw) {
-      load()
-      render()
-      throw Error('存档已更新，请核对后重试。')
-    }
-    localStorage.setItem(key, json)
-    raw = json
-    data = next
-    locked = false
-    $('#storage').textContent = '本地存储'
-  } catch (error) {
-    alertUser(error.name === 'QuotaExceededError' ? '本地空间已满，未保存。' : error.message)
+    snapshot = await readSnapshot(storageBackend)
+  } catch {
     return false
   }
+  if (!snapshot || snapshot.revision === revision) return false
+  data = snapshot.data
+  raw = snapshot.raw
+  revision = snapshot.revision
   render()
+  if (editor.open) {
+    if (draft?.id) {
+      const latest = data[draft.kind].find(row => row.id === draft.id)
+      draft.conflict = JSON.stringify(latest) !== draft.original
+      const form = draft.form
+      form.querySelector('.conflict')?.remove()
+      if (draft.conflict) {
+        form.querySelector('.actions').insertAdjacentHTML('beforebegin', conflictMessage(latest))
+      }
+      form.querySelector('[data-act=delete]').hidden = draft.conflict
+      form.querySelector('[type=submit]').lastChild.textContent = draft.conflict ? '另存为新记录' : '保存'
+    } else if (confirmAction) {
+      confirmAction = null
+      editor.querySelector('[data-act=confirm]').disabled = true
+      alertUser('存档已更新，请重新核对后确认。')
+    }
+    for (const option of editor.querySelectorAll('[data-setting]')) option.checked = data.settings[option.dataset.setting]
+  }
   return true
 }
 
-function paintTimer() {
-  renderTimer(timeLeft(data.timer, Date.now()), data.timer.minutes * 60000)
+function change(mutate, restore = false) {
+  const operation = async () => {
+    try {
+      if (locked && !restore) throw Error('存档只读，请先恢复备份。')
+      if (await syncStorage()) throw Error('存档已更新，请核对后重试。')
+      const next = structuredClone(data)
+      mutate(next)
+      const checked = validate(next)
+      if (!demo) {
+        const saved = await saveSnapshot(checked, storageBackend, revision)
+        revision = saved.revision
+        raw = saved.raw
+      }
+      data = checked
+      locked = false
+      $('#storage').textContent = storageLabel()
+      render()
+      return true
+    } catch (error) {
+      alertUser(error.name === 'QuotaExceededError' ? '本地空间已满，未保存。' : error.message)
+      return false
+    }
+  }
+  const result = writeQueue.then(operation, operation)
+  writeQueue = result.catch(() => false)
+  return result
 }
-function paintEntries() {
+
+function focusState(now = Date.now()) {
+  const duration = data.timer.minutes * 60000
+  const remaining = timeLeft(data.timer, now)
+  const retry = failedArchive === data.timer.until
+  const running = !!data.timer.until && !retry
+  const active = !!data.timer.until || remaining < duration
+  return {
+    remaining: remaining / duration, active, running, retry,
+    phase: retry ? '未归档 / RETRY' : running ? 'RUNNING / ACTIVE' : active ? 'PAUSED / HOLD' : 'READY / STANDBY'
+  }
+}
+function paintTimer(now = Date.now()) {
+  const state = focusState(now)
+  const remaining = timeLeft(data.timer, now)
+  renderTimer(remaining, data.timer.minutes * 60000)
+  const rail = $('.focus-rail')
+  if (rail) {
+    const task = data.timer.taskId && data.tasks.find(row => row.id === data.timer.taskId)
+    const { phase } = state
+    if ($('#focus-rail-state').textContent !== phase) $('#focus-rail-state').textContent = phase
+    $('#focus-rail-progress').style.width = `${Math.round(state.remaining * 100)}%`
+    const title = task?.text || '独立专注'
+    if ($('#focus-rail-task').textContent !== title) $('#focus-rail-task').textContent = title
+  }
+  scene?.setProgress(taskProgress, state)
+}
+function focusQuietly(el) {
+  restoring = true
+  el?.focus({ preventScroll: true })
+  restoring = false
+}
+function listPosition() {
+  return { right: panel.scrollTop, left: panel.querySelector('.port')?.scrollTop ?? 0, page: scrollY }
+}
+function restorePosition(position) {
+  panel.scrollTop = position.right
+  const port = panel.querySelector('.port')
+  if (port) port.scrollTop = position.left
+  if (compact.matches) window.scrollTo(0, position.page)
+}
+function paintEntries(transition) {
   if (!current) return
+  const active = document.activeElement
+  const slip = active.closest('.slip')
+  const position = listPosition()
+  linkRow(-1)
+  const previous = rows[selected]
+  const range = rangeFor()
+  periodControls(panel, current, range, date)
+  rows = cardRows(data, current, filters, range, date)
+  const ledger = current === 'expenses' ? ledgerSummary(data, range) : null
+  const filter = { tasks: filters.task, expenses: filters.category, notes: `${filters.source}:${filters.search}` }
+  scene?.setRows(rows, `${range.unit}:${range.start || ''}:${filter[current] || ''}`, transition,
+    { date, usage: ledger?.usage, sessions: current === 'focus' ? periodRows(data.sessions, range) : [] })
   const list = $('.entries')
-  list.innerHTML = entries(data, date, current, filters)
+  list.innerHTML = entries(data, date, current, filters, rows, focusState().phase, range, ledger)
+  const slips = [...list.querySelectorAll('.slip')]
+  if (scene && slips.length > 1) {
+    const port = document.createElement('div')
+    port.className = 'port'
+    port.append(...slips.slice(Math.ceil(slips.length / 2)))
+    list.append(port)
+  }
+  leaders.replaceChildren()
+  $('#figure-stat').textContent = {
+    tasks: !rows.length ? '没有符合条件的任务' : filters.task ? `${filters.task === 1 ? '待办' : '已完成'} ${rows.length} 项`
+      : `${rows.filter(row => row.done).length} / ${rows.length} 已完成`,
+    focus: `${data.timer.minutes} MIN`,
+    expenses: `${range.unit === 'month' ? range.anchor.slice(0, 7) : periodTitle(range, date)}  /  ${rows.length} 笔`,
+    notes: `${rows.length} 条记录`
+  }[current]
   hydrate(list)
+  restorePosition(position)
+  if (slip) {
+    const i = Number(slip.dataset.row)
+    const target = list.querySelector(`.slip[data-id="${slip.dataset.id}"]`) || slips[i] || slips.at(-1)
+    focusQuietly(target?.querySelector(`[data-act="${active.dataset.act}"]`) ||
+      target?.querySelector('[data-act=edit]') || panel.querySelector('[data-act=filter][aria-pressed=true],.sources [aria-pressed=true]') ||
+      panel.querySelector('[aria-pressed=true]'))
+    if (target && target.dataset.id !== slip.dataset.id) target.scrollIntoView({ block: 'nearest' })
+  }
+  if (previous) {
+    const index = rows.findIndex(r => r.kind === previous.kind && r.id === previous.id)
+    const lostCheck = index < 0 && card.contains(active) && active.dataset.act === 'check'
+    selectCard(index, undefined, true)
+    if (lostCheck) focusQuietly(panel.querySelector('[data-act=filter][aria-pressed=true]'))
+  }
   paintTimer()
+}
+function showCard(index, slot, preview = false, repaint = false) {
+  leaders.replaceChildren()
+  scene?.select(index, slot, preview)
+  card.hidden = index < 0
+  if (card.hidden) {
+    pendingRead = null
+    card.replaceChildren()
+    return
+  }
+  if (!preview && !repaint && !compact.matches && document.activeElement.closest('.slip')) focusQuietly($('#world'))
+  const focused = document.activeElement
+  const wasReading = card.contains(focused)
+  const scroll = repaint ? card.querySelector('.paper-text')?.scrollTop : 0
+  card.inert = preview || !repaint || !!pendingRead
+  card.innerHTML = cassette(rows, index, preview)
+  hydrate(card)
+  const text = card.querySelector('.paper-text')
+  if (scroll) text.scrollTop = scroll
+  if (!preview && (!repaint || wasReading)) {
+    const act = wasReading && focused.dataset.act
+    pendingRead = { state: 'open', source: document.activeElement, act: act || pendingRead?.act }
+  }
+}
+function readyToRead(state) {
+  if (!pendingRead || pendingRead.state !== state) return
+  const { source, act, trigger } = pendingRead
+  pendingRead = null
+  if (!trigger) card.inert = false
+  if (editor.open || document.activeElement !== source) return
+  if (trigger) {
+    focusQuietly(trigger)
+    trigger.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  focusQuietly((act && card.querySelector(`[data-act="${act}"]`)) || card.querySelector('.paper-text'))
+}
+function railsHidden() {
+  return !compact.matches && $('#world').classList.contains('magnified')
+}
+function selectCard(index, slot, repaint = false) {
+  cancelSwipe()
+  selected = rows[index] ? index : -1
+  linkRow(-1)
+  showCard(selected, slot, false, repaint)
+  panel.querySelector('.slip.active')?.classList.remove('active')
+  if (selected < 0) return
+  const active = panel.querySelector(`[data-row="${selected}"]`)
+  active?.classList.add('active')
+  if (repaint || railsHidden()) return
+  if (compact.matches) $('.stage').scrollIntoView({ block: 'nearest' })
+  else active?.scrollIntoView({ block: 'nearest' })
+}
+function ejectCard() {
+  const source = railsHidden() ? $('#world') : panel.querySelector('.slip.active > [data-act=extract]')
+  selectCard(-1)
+  if (source && !compact.matches && $('#world').classList.contains('reading')) {
+    focusQuietly($('#world'))
+    pendingRead = { state: 'closed', source: $('#world'), trigger: source }
+    return
+  }
+  focusQuietly(source)
+  source?.scrollIntoView({ block: 'nearest' })
+}
+function turnCard(step) {
+  if (rows.length < 2) return
+  selectCard((selected + rows.length + step) % rows.length)
+  card.firstElementChild.style.setProperty('--from', `${step * 14}px`)
+}
+function pick(plate) {
+  if (!plate && selected >= 0) ejectCard()
+  else if (plate?.row >= 0) selectCard(plate.row, plate.slot)
+}
+function cancelSwipe() {
+  if (!swipe) return
+  swipe = null
+  scene.pull(null)
+}
+card.addEventListener('pointerdown', e => {
+  if (!e.isPrimary || e.button !== 0 || selected < 0 || rows.length < 2 || e.target.closest('button')) return
+  if (e.pointerType === 'mouse' && e.target.closest('.paper-text')) return
+  swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, width: card.offsetWidth }
+  card.setPointerCapture(e.pointerId)
+})
+card.addEventListener('pointermove', e => {
+  if (swipe?.id !== e.pointerId) return
+  const dx = e.clientX - swipe.x
+  if (!swipe.horizontal) {
+    if (Math.hypot(dx, e.clientY - swipe.y) < 7) return
+    if (Math.abs(e.clientY - swipe.y) > Math.abs(dx)) return cancelSwipe()
+    swipe.horizontal = true
+  }
+  scene.pull(Math.tanh(2.6 * dx / swipe.width))
+})
+// A native fling after a horizontal drag can consume the next tap on the card.
+card.addEventListener('touchmove', e => {
+  if (swipe?.horizontal && e.cancelable) e.preventDefault()
+}, { passive: false })
+card.addEventListener('pointerup', e => {
+  if (swipe?.id !== e.pointerId) return
+  const dx = e.clientX - swipe.x
+  if (swipe.horizontal && Math.abs(dx) > swipe.width * .18) {
+    turnCard(-Math.sign(dx))
+  } else cancelSwipe()
+})
+for (const type of ['pointercancel', 'lostpointercapture']) {
+  card.addEventListener(type, e => { if (swipe?.id === e.pointerId) cancelSwipe() })
+}
+window.addEventListener('blur', cancelSwipe)
+function linkRow(row, fromModel = false) {
+  const next = selected < 0 && rows[row] ? panel.querySelector(`[data-row="${row}"]`) : null
+  if (linked === next) return
+  clearTimeout(revealHandle)
+  clearTimeout(previewHandle)
+  if (card.inert && selected < 0) showCard(-1)
+  linked?.classList.remove('linked')
+  linked = next
+  const preview = $('#figure-preview')
+  $('#figure-stat').hidden = !!next
+  preview.hidden = !next
+  if (!next) {
+    scene?.refreshRows()
+    return
+  }
+  next.classList.add('linked')
+  const { text, detail } = rows[row]
+  preview.textContent = `${detail} / ${text.split('\n', 1)[0]}`
+  // Only a sustained hover should move the desktop list. Never pan a touch page.
+  if (fromModel && !compact.matches && !railsHidden()) {
+    revealHandle = setTimeout(() => {
+      if (!compact.matches) next.scrollIntoView({ block: 'nearest' })
+    }, 160)
+  } else if (!fromModel && current === 'notes' && scene && !compact.matches && !data.settings.reduce) {
+    previewHandle = setTimeout(() => {
+      if (!compact.matches && !editor.open) showCard(row, undefined, true)
+    }, 150)
+  }
+  scene?.refreshRows()
+}
+function projectRows(anchor) {
+  if (!anchor || !card.hidden || compact.matches || !panel.open || railsHidden()) {
+    if (leaders.childElementCount) leaders.replaceChildren()
+    return
+  }
+  const box = $('#world').getBoundingClientRect()
+  const right = panel.getBoundingClientRect()
+  const port = panel.querySelector('.port')?.getBoundingClientRect()
+  const visible = []
+  for (const slip of panel.querySelectorAll('.slip')) {
+    const rect = slip.getBoundingClientRect()
+    const mid = rect.top + rect.height / 2
+    const left = rect.left < box.left
+    const clip = left ? port : right
+    if (rect.width && mid >= clip.top && mid <= clip.bottom) visible.push({ slip, rect, mid, left })
+  }
+  while (leaders.childElementCount > visible.length) leaders.lastChild.remove()
+  visible.forEach(({ slip, rect, mid, left }, i) => {
+    const index = Number(slip.dataset.row)
+    const [u, v] = anchor(index)
+    const x = box.left + box.width * u
+    const y = box.top + box.height * v
+    const end = left ? rect.right : rect.left
+    const edge = left ? box.left : box.right
+    const bend = edge + (left ? -1 : 1) * Math.min(30, Math.abs(edge - end) * .35)
+    let group = leaders.children[i]
+    if (!group) {
+      group = document.createElementNS(leaders.namespaceURI, 'g')
+      const path = document.createElementNS(leaders.namespaceURI, 'path')
+      const dot = document.createElementNS(leaders.namespaceURI, 'circle')
+      path.setAttribute('pathLength', '1')
+      dot.setAttribute('r', '4')
+      group.append(path, dot)
+      leaders.append(group)
+    }
+    group.dataset.index = String(index)
+    group.style.display = u < 0 || u > 1 || v < 0 || v > 1 ? 'none' : ''
+    group.classList.toggle('linked', slip === linked)
+    group.firstChild.setAttribute('d',
+      `M${end.toFixed(1)} ${mid.toFixed(1)} H${bend.toFixed(1)} L${x.toFixed(1)} ${y.toFixed(1)}`)
+    group.lastChild.setAttribute('cx', x.toFixed(1))
+    group.lastChild.setAttribute('cy', y.toFixed(1))
+  })
 }
 function tools() {
   if (!scene) return
   for (const [action, value] of Object.entries(scene.state())) {
     $(`[data-act="${action}"]`).setAttribute('aria-pressed', value)
   }
+}
+let suspendedScene
+function fallback() {
+  selectCard(-1)
+  sceneError = true
+  document.body.dataset.scene = 'offline'
+  delete document.documentElement.dataset.boot
+  $('#fallback').hidden = false
+  $('.forms').hidden = true
+  leaders.replaceChildren()
+}
+$('#world').addEventListener('webglcontextlost', e => {
+  e.preventDefault()
+  fallback()
+  suspendedScene = scene
+  scene = null
+})
+$('#world').addEventListener('webglcontextrestored', () => {
+  if (!suspendedScene) return
+  scene = suspendedScene
+  suspendedScene = null
+  sceneError = false
+  $('.forms').hidden = false
+  $('#fallback').hidden = true
+  document.body.dataset.scene = 'ready'
+  scene.setView(current || 'home')
+  render()
+})
+function ensureScene() {
+  if (scene || sceneError || !current) return Promise.resolve(scene)
+  if (sceneReady) return sceneReady
+  document.body.dataset.scene = 'loading'
+  sceneReady = import('./scene.js').then(({ createScene }) => {
+    if (!current) return null
+    scene = createScene($('#world'), pick, row => linkRow(row, true), projectRows, readyToRead)
+    document.body.dataset.scene = 'ready'
+    scene.setView(current)
+    scene.sync(data.settings, taskProgress, focusState())
+    paintEntries()
+    return scene
+  }).catch(error => {
+    console.warn('3D view unavailable:', error)
+    fallback()
+    return null
+  }).finally(() => { sceneReady = null })
+  return sceneReady
 }
 const compact = matchMedia('(max-width: 900px)')
 function positionTools() {
@@ -87,45 +512,206 @@ function positionTools() {
 }
 compact.addEventListener('change', positionTools)
 positionTools()
+// Scroll does not bubble from the independently scrolling left column.
+panel.addEventListener('scroll', () => {
+  clearTimeout(revealHandle)
+  scene?.refreshRows()
+}, { capture: true, passive: true })
+window.addEventListener('resize', () => scene?.refreshRows())
 function render() {
-  const progress = dashboard(data, date)
-  const { scene: index } = data.settings
-  $('#station-code').textContent = `STATION  /  ${pad(index + 1)}`
-  $('#station-title').textContent = stations[index].name
-  scene?.sync(data.settings, progress, !!data.timer.until)
+  const active = document.activeElement
+  const state = focusState()
+  taskProgress = dashboard(data, date, state, rangeFor('home'))
+  growth?.update(data, date)
+  if (!active.isConnected && active.dataset.act) {
+    const { act, id } = active.dataset
+    focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`))
+  }
+  syncThemeColor()
+  scene?.sync(data.settings, taskProgress, state)
   tools()
   paintEntries()
   paintTimer()
 }
+function syncThemeColor() {
+  $('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--paper').trim()
+}
+function setView() {
+  if (current) ensureScene()
+  const docked = !!current
+  const view = growth ? 'growth' : current || 'home'
+  const title = {
+    home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '档案阵列'
+  }[view]
+  document.body.classList.toggle('deck', docked)
+  panel.classList.toggle('docked', docked)
+  document.body.dataset.view = view
+  if (current) $('#timer').replaceChildren()
+  syncThemeColor()
+  $('.stage').setAttribute('aria-label', current ? title : '工作台')
+  $('#world').setAttribute('aria-label', `${title}三维模型`)
+  $('#figure-name').textContent = {
+    tasks: '01 / MOBIUS', focus: '02 / TURBINE', expenses: '03 / HELIX', notes: '04 / ARCHIVE'
+  }[view] ?? ''
+  scene?.setView(current || 'home')
+}
 function route() {
+  if (!ready) return
+  if (editor.open && isDirty() && location.href !== pageUrl) {
+    askExit('navigate')
+    return
+  }
+  pageUrl = location.href
   const hash = location.hash.slice(1)
-  current = ['tasks', 'notes', 'focus', 'expenses'].includes(hash) ? hash : ''
-  document.querySelectorAll('nav a').forEach(a => {
-    if (a.hash === '#' + (current || 'home')) a.setAttribute('aria-current', 'page')
+  const next = ['tasks', 'notes', 'focus', 'expenses'].includes(hash) ? hash : ''
+  const archive = hash === 'growth' || hash === 'github'
+  const entering = current !== next || archive !== !!growth
+  if (entering) {
+    if (current === 'tasks') taskPosition = listPosition()
+    selectCard(-1)
+    rows = []
+    if (panel.open) panel.close()
+    if (next === 'notes' && filters.source !== 'notes') {
+      filters.source = 'notes'
+      filters.search = ''
+    }
+  }
+  current = next
+  if (archive) {
+    growth ??= mountGrowth($('#archive-view'), demo, (kind, day) => {
+      const view = kind === 'sessions' ? 'focus' : kind
+      periods[view] = { unit: 'day', anchor: day }
+      if (view === 'tasks') {
+        filters.task = 0
+        taskPosition = null
+      } else if (view === 'notes') {
+        filters.source = 'notes'
+        filters.search = ''
+      } else if (view === 'expenses') {
+        filters.category = ''
+        filters.ledgerReturn = null
+      }
+      location.hash = view
+    }, growthShowcase)
+    growth.update(data, date, hash === 'github')
+    if (entering) window.scrollTo(0, 0)
+  } else if (growth) {
+    growth.dispose()
+    growth = null
+    window.scrollTo(0, 0)
+  }
+  setView()
+  document.querySelectorAll('nav a, .forms a').forEach(a => {
+    if (a.hash === '#' + (growth ? 'growth' : current || 'home')) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   })
-  if (editor.open) editor.close()
+  if (editor.open) closeEditor()
   if (current) {
     if (panel.contains(toast)) document.body.append(toast)
     panel.innerHTML = panelShell(current, filters)
     hydrate(panel)
     paintEntries()
-    if (!panel.open) panel.showModal()
+    if (!panel.open) {
+      if (panel.classList.contains('docked')) {
+        panel.show()
+        if (compact.matches) window.scrollTo(0, 0)
+      } else panel.showModal()
+    }
+    if (entering && current === 'tasks') {
+      if (taskPosition) restorePosition(taskPosition)
+      const slip = taskTarget && panel.querySelector(`.slip[data-id="${taskTarget}"]`)
+      if (slip) {
+        focusQuietly(slip.querySelector('.focus-task') || slip.querySelector('.row-link'))
+        slip.scrollIntoView({ block: 'nearest' })
+      }
+      taskTarget = null
+    }
+    if (entering && scene && !data.settings.reduce) {
+      const top = panel.getBoundingClientRect().top
+      let order = 0
+      for (const slip of panel.querySelectorAll('.slip')) {
+        const rect = slip.getBoundingClientRect()
+        if (rect.top >= innerHeight || rect.bottom <= top) continue
+        slip.style.setProperty('--delay', `${Math.min(330, order++ * 55)}ms`)
+        slip.classList.add('arriving')
+      }
+    }
   } else {
     panel.close()
+    if (entering && !growth) render()
   }
 }
 
 function popup(html) {
   modelRequest?.abort()
   confirmAction = null
+  pendingExit = draft = null
+  if (!editor.open) returnFocus = document.activeElement
   if (editor.contains(toast)) document.body.append(toast)
   editor.innerHTML = html
   hydrate(editor)
+  const form = editor.querySelector('form[data-id], form[data-kind="capture"], form[data-kind="budget"]')
+  if (form) {
+    const { kind, id } = form.dataset
+    const original = id ? JSON.stringify(data[kind].find(row => row.id === id)) : ''
+    draft = { kind, id, original, form, initial: fieldsOf(form) }
+  }
   if (!editor.open) editor.showModal()
   else editor.querySelector('[autofocus]')?.focus()
 }
-editor.addEventListener('close', () => modelRequest?.abort())
+const fieldsOf = form => JSON.stringify([...new FormData(form)])
+const isDirty = () => draft && fieldsOf(draft.form) !== draft.initial
+function askExit(reason) {
+  if (pendingExit) {
+    if (reason === 'navigate') pendingExit = reason
+    return
+  }
+  pendingExit = reason
+  const remove = reason === 'delete'
+  draft.form.hidden = true
+  editor.insertAdjacentHTML('beforeend', `<div class="decision">
+    <p class="answer">${remove ? '删除这条记录和未保存的修改？删除后无法撤销。' : '还有未保存的修改，确定要放弃吗？'}</p>
+    <div class="actions"><button data-act="discard">${remove ? '删除' : '放弃修改'}</button>
+    <button class="primary" data-act="keep">继续编辑</button></div></div>`)
+  editor.querySelector('[data-act=keep]').focus()
+}
+function keepDraft() {
+  if (pendingExit === 'navigate' && location.href !== pageUrl) history.pushState(null, '', pageUrl)
+  pendingExit = null
+  editor.querySelector('.decision').remove()
+  draft.form.hidden = false
+  draft.form.querySelector('[autofocus]').focus()
+}
+async function discardDraft() {
+  if (pendingExit === 'delete') {
+    const { kind, id, conflict } = draft
+    keepDraft()
+    if (conflict || !await change(d => { d[kind] = d[kind].filter(r => r.id !== id) })) return
+    alertUser('已删除')
+  }
+  const navigate = pendingExit === 'navigate'
+  closeEditor()
+  if (navigate) route()
+}
+function closeEditor() {
+  modelRequest?.abort()
+  confirmAction = draft = pendingExit = null
+  restoring = true
+  editor.close()
+  restoring = false
+  if (returnFocus && !returnFocus.isConnected) {
+    const { id, act } = returnFocus.dataset
+    const scope = selected >= 0 ? card : current ? panel : document
+    const button = id && scope.querySelector(`[data-act="${act}"][data-id="${id}"]`)
+    focusQuietly(button || scope.querySelector('[data-act=add]'))
+  }
+}
+window.addEventListener('beforeunload', e => {
+  if (isDirty()) {
+    e.preventDefault()
+    e.returnValue = true
+  }
+})
 function confirm(title, message, action, label = '确认', glyph = 'Info') {
   popup(`${heading(glyph, title)}<p class="answer">${esc(message)}</p>
     <div class="actions"><button type="button" data-act="close">取消</button>
@@ -136,10 +722,9 @@ function closeDialog(dialog) {
   if (dialog === panel) {
     history.replaceState(null, '', '#home')
     route()
-  } else {
-    modelRequest?.abort()
-    editor.close()
-  }
+  } else if (pendingExit) keepDraft()
+  else if (isDirty()) askExit('close')
+  else closeEditor()
 }
 for (const dialog of [panel, editor]) {
   dialog.addEventListener('cancel', e => {
@@ -164,78 +749,235 @@ function armSound() {
 }
 function tick() {
   const now = new Date()
-  $('#clock').textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+  const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+  if ($('#clock').textContent !== time) $('#clock').textContent = $('#home-clock').textContent = time
   $('#seconds').textContent = pad(now.getSeconds())
   $('#date').textContent = `${day(now).replaceAll('-', '.')}  /  星期${'日一二三四五六'[now.getDay()]}`
   if (date !== day(now)) {
     date = day(now)
     render()
   }
-  if (data.timer.until && +now >= data.timer.until) {
-    if (change(d => finishTimer(d, +now))) {
-      alertUser('本轮专注已完成')
-      if (data.settings.sound && audio?.state === 'running') {
-        const source = audio.createOscillator(), gain = audio.createGain()
-        source.frequency.value = 680
-        gain.gain.setValueAtTime(.1, audio.currentTime)
-        gain.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .44)
-        source.connect(gain).connect(audio.destination)
-        source.start()
-        source.stop(audio.currentTime + .45)
-      }
-    }
-  }
+  void finishDue(+now)
   paintTimer()
+}
+async function finishDue(now, retry = false) {
+  if (!data.timer.until || now < data.timer.until) return false
+  if (finishPending) return true
+  const until = data.timer.until
+  if (failedArchive === until && !retry) return true
+  finishPending = true
+  try {
+    if (!await change(d => finishTimer(d, now))) {
+      if (data.timer.until === until) {
+        failedArchive = until
+        alertUser('专注记录未保存', '重试归档', () => finishDue(Date.now(), true))
+        render()
+      }
+      return true
+    }
+    failedArchive = null
+    scene?.complete()
+    alertUser('本轮专注已完成')
+    if (data.settings.sound && audio?.state === 'running') {
+      const source = audio.createOscillator(), gain = audio.createGain()
+      source.frequency.value = 680
+      gain.gain.setValueAtTime(.1, audio.currentTime)
+      gain.gain.exponentialRampToValueAtTime(.001, audio.currentTime + .44)
+      source.connect(gain).connect(audio.destination)
+      source.start()
+      source.stop(audio.currentTime + .45)
+    }
+    return true
+  } finally {
+    finishPending = false
+  }
 }
 function start(d) {
   d.timer.until = Date.now() + d.timer.remaining
   armSound()
 }
-function toggleTimer() {
-  change(d => {
-    if (finishTimer(d, Date.now())) return
+function canReset() {
+  if (failedArchive !== data.timer.until) return true
+  alertUser('本轮专注尚未保存，请先重试归档。')
+  return false
+}
+async function toggleTimer() {
+  const now = Date.now()
+  if (await finishDue(now, true)) return
+  await change(d => {
     if (d.timer.until) {
-      d.timer.remaining = Math.min(d.timer.remaining, Math.max(1, timeLeft(d.timer, Date.now())))
+      d.timer.remaining = Math.min(d.timer.remaining, Math.max(1, timeLeft(d.timer, now)))
       d.timer.until = 0
     } else start(d)
   })
 }
-function saveForm(form) {
-  const { kind, id: uid } = form.dataset
+async function focusTask(taskId) {
+  const task = data.tasks.find(r => r.id === taskId)
+  if (!task || task.done) return
+  await finishDue(Date.now())
+  if (!canReset()) return
+  if (data.timer.taskId === taskId && focusState().active) {
+    location.hash = 'focus'
+    return
+  }
+  const begin = async () => {
+    const ok = canReset() && await change(d => {
+      d.timer = newTimer(d.timer.minutes, taskId)
+      start(d)
+    })
+    if (ok) location.hash = 'focus'
+    return ok
+  }
+  if (data.timer.until || data.timer.remaining !== data.timer.minutes * 60000) {
+    return confirm('切换专注任务', `${resetWarning()}\n开始「${task.text}」？`, begin, '开始专注', 'Timer')
+  }
+  begin()
+}
+function resetWarning() {
+  const task = data.tasks.find(r => r.id === data.timer.taskId)
+  const seconds = Math.ceil(timeLeft(data.timer, Date.now()) / 1000)
+  return `「${task?.text || '独立专注'}」剩余 ${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}，重置后本轮不计入档案。`
+}
+function collapseTask(slip, height, text) {
+  // Only the visual receipt lingers. Focus, picking and undo already use the new list.
+  const list = $('.entries')
+  const left = slip.closest('.port')
+  const port = list.querySelector('.port')
+  const next = list.querySelector(`[data-row="${slip.dataset.row}"]`)
+  const exit = document.createElement('div')
+  exit.className = 'task-exit'
+  exit.inert = true
+  exit.innerHTML = `${icon('Check')}<span>${esc(text)}</span>`
+  hydrate(exit)
+  if (left && !port) {
+    left.replaceChildren(exit)
+    list.append(left)
+  } else if (left) port.insertBefore(exit, next)
+  else list.insertBefore(exit, next?.closest('.port') || next || list.querySelector('.empty'))
+  const animation = exit.animate([{ height: `${height + 8}px`, opacity: 1 }, { height: '0px', opacity: 0 }],
+    { delay: 70, duration: 150, easing: 'ease-out', fill: 'both' })
+  if (!next) exit.scrollIntoView({ block: 'nearest' })
+  animation.onfinish = () => (left && !port ? left : exit).remove()
+}
+async function checkTask(button) {
+  const original = data.tasks.find(t => t.id === button.dataset.id)
+  const leaving = current === 'tasks' && filters.task === 1 && !data.settings.reduce && button.closest('.slip')
+  const height = leaving && leaving.offsetHeight
+  if (!original || !await change(d => {
+    const task = d.tasks.find(t => t.id === original.id)
+    task.done = !task.done
+    delete task.sample
+  })) return
+  if (leaving) collapseTask(leaving, height, original.text)
+  const revision = raw
+  alertUser(original.done ? '已恢复待办' : '已完成任务', '撤销', async () => {
+    if (revision !== raw) return alertUser('记录已更新，无法撤销。')
+    if (await change(d => { d.tasks[d.tasks.findIndex(t => t.id === original.id)] = original })) alertUser('已撤销')
+  })
+}
+async function saveForm(form) {
+  if (!editor.open || !editor.contains(form) || pendingExit) return
+  const capture = form.dataset.kind === 'capture'
+  const uid = draft?.conflict ? '' : form.dataset.id
   const fields = new FormData(form)
+  const kind = capture ? fields.get('kind') : form.dataset.kind
   if (kind === 'model') return runModel(form, fields)
   if (kind === 'timer') {
-    const set = () => change(d => { d.timer = newTimer(Number(fields.get('minutes'))) })
+    const set = async () => canReset() && await change(d => { d.timer = newTimer(Number(fields.get('minutes'))) })
     if (data.timer.until || data.timer.remaining !== data.timer.minutes * 60000) {
-      return confirm('更改时长', '当前计时会被重置。', set)
+      return confirm('更改时长', resetWarning(), set)
     }
-    if (set()) editor.close()
+    if (await set()) closeEditor()
+    return
+  }
+  let value
+  if (kind === 'expenses' || kind === 'budget') {
+    const amount = form.elements.amount
+    try {
+      if (kind === 'expenses' || amount.value) value = cents(amount.value)
+    } catch {
+      const error = form.querySelector('#amount-error')
+      error.textContent = amount.value ? '请输入 0.01 至 9999999.99，最多两位小数。' : '请填写金额。'
+      error.hidden = false
+      amount.setAttribute('aria-invalid', 'true')
+      amount.oninput = () => {
+        error.hidden = true
+        error.textContent = ''
+        amount.removeAttribute('aria-invalid')
+      }
+      return amount.focus()
+    }
+  }
+  if (kind === 'budget') {
+    if (await change(d => {
+      if (value) d.settings.budget = value
+      else delete d.settings.budget
+    })) {
+      closeEditor()
+      alertUser(value ? '已更新月预算' : '已取消月预算')
+    }
     return
   }
   const text = fields.get('text').trim()
   if (!text) return alertUser('内容不能为空。')
   const row = { id: uid || id(), text, date: fields.get('date') }
   if (kind === 'expenses') {
-    try { row.cents = cents(fields.get('amount')) } catch (error) { return alertUser(error.message) }
+    row.cents = value
     row.category = fields.get('category')
   }
   if (kind === 'tasks') {
     row.important = fields.has('important')
     row.done = data.tasks.find(r => r.id === uid)?.done ?? false
   }
-  if (change(d => {
+  if (await change(d => {
     const index = d[kind].findIndex(r => r.id === uid)
     if (uid && index < 0) throw Error('记录已不存在。')
     if (index < 0) d[kind].unshift(row)
     else d[kind][index] = row
   })) {
-    editor.close()
-    if (kind === 'expenses' && current === 'expenses') {
-      filters.month = row.date.slice(0, 7)
-      route()
+    closeEditor()
+    if (capture) {
+      $('#query').value = ''
+      const label = { tasks: '任务', expenses: '账单' }[kind] || '记录'
+      return alertUser(`已保存为${label}`)
+    }
+    if (kind === 'expenses' && current === 'expenses') return savedExpense(row)
+    if (['notes', 'tasks'].includes(current) && !rows.some(r => r.id === row.id)) {
+      const view = current
+      return alertUser('已保存，当前筛选下不可见', '清除并定位', () => {
+        if (current !== view) return
+        if (!inPeriod(row.date, rangeFor())) periods[view] = { unit: periods[view].unit, anchor: row.date }
+        if (view === 'tasks') filters.task = 0
+        else {
+          filters.source = kind
+          filters.search = ''
+        }
+        route()
+        const target = panel.querySelector(`.slip[data-id="${row.id}"] [data-act=edit]`)
+        focusQuietly(target)
+        target?.scrollIntoView({ block: 'nearest' })
+      })
     }
     alertUser('已保存')
   }
+}
+function savedExpense(row) {
+  const { category } = filters
+  const range = rangeFor()
+  const outside = !inPeriod(row.date, range)
+  if (outside) {
+    const title = range.unit === 'month' ? range.anchor.slice(0, 7) : range.unit === 'day' ? range.anchor : `${range.start} 至 ${range.end}`
+    filters.ledgerReturn = { period: periods.expenses, category, title }
+    periods.expenses = { unit: range.unit, anchor: row.date }
+  }
+  if (outside || (category && category !== row.category)) {
+    filters.category = ''
+    paintEntries()
+  }
+  if (selected >= 0 && rows[selected].id !== row.id) selectCard(-1)
+  const button = selected >= 0 ? card.querySelector('[data-act=edit]') : $(`.expense-row[data-id="${row.id}"]`)
+  button?.focus()
+  alertUser(`已保存至 ${range.unit === 'month' ? row.date.slice(0, 7) : row.date} 账本`)
 }
 const prompts = ['今日简报', '接下来先做什么', '本月支出', '专注 25 分钟']
 function setModelMode(pick = false) {
@@ -243,47 +985,66 @@ function setModelMode(pick = false) {
   if (pick) mode.value = /embed|bge|e5-/i.test(model.value) ? 'search' : 'chat'
   $('#summary').hidden = mode.value !== 'chat'
   $('#disclosure').hidden = mode.value !== 'search'
+  modelState('ready', '')
+}
+function modelState(state, message) {
+  const form = $('#editor form[data-kind=model]')
+  if (!form) {
+    popup(`${heading('Sparkles', '本机模型')}<p class="answer" role="status">${esc(message)}</p>
+      <div class="actions"><button data-act="assistant">离线指令</button>
+        <button class="primary" data-act="model" autofocus>${icon('RotateCcw')}重新连接</button></div>`)
+    return
+  }
+  const busy = state === 'busy'
+  const submit = form.querySelector('[type=submit]')
+  const stop = form.querySelector('[data-act=stop-model]')
+  const focus = busy ? form.contains(document.activeElement) : document.activeElement === stop
+  for (const control of form.elements) control.disabled = busy && control !== stop
+  stop.hidden = !busy
+  submit.hidden = busy
+  submit.querySelector('span').textContent = state === 'retry' ? '重试' : '提交'
+  $('.model-result').textContent = message
+  if (focus) (busy ? stop : submit).focus()
 }
 async function connectModel() {
-  popup(`${heading('Sparkles', '本机模型')}<p class="answer">正在连接 Ollama…</p>`)
+  popup(`${heading('Sparkles', '本机模型')}<p class="answer" role="status">正在连接 Ollama…</p>
+    <div class="actions"><button data-act="stop-model" autofocus>${icon('X')}停止连接</button></div>`)
   modelRequest = new AbortController()
   const { signal } = modelRequest
   try {
     const names = await localModels(signal)
-    if (signal.aborted) return
-    if (!names.length) {
-      $('.answer').textContent = 'Ollama 中未找到本地模型。'
-      return
-    }
+    if (signal.aborted || !editor.open) return
+    if (!names.length) return modelState('retry', 'Ollama 中未找到本地模型。')
     popup(modelForm(names, modelQuery))
     setModelMode(true)
-  } catch {
-    if (!signal.aborted) $('.answer').textContent = '未能连接本机 Ollama（127.0.0.1:11434）。离线指令仍可使用。'
+  } catch (error) {
+    if (!signal.aborted && editor.open) modelState('retry', error.name === 'TimeoutError'
+      ? '连接 Ollama 超时。' : '未能连接本机 Ollama（127.0.0.1:11434）。')
   }
 }
 async function runModel(form, fields) {
   const question = fields.get('question').trim()
   if (!question) return alertUser('问题不能为空。')
   const model = fields.get('model')
-  const result = $('.model-result')
   modelRequest?.abort()
   modelRequest = new AbortController()
   const { signal } = modelRequest
-  result.textContent = '正在处理…'
-  const controls = [...form.elements]
-  controls.forEach(control => { control.disabled = true })
+  modelState('busy', '正在处理…')
   try {
     if (fields.get('mode') === 'search') {
       const records = await searchNotes(model, question, data.notes, signal)
-      result.innerHTML = records.length ? records.map(r => noteRow(r, true)).join('') : '暂无随记'
+      if (signal.aborted || !editor.open) return
+      modelState('ready', records.length ? '' : '暂无随记可检索。')
+      if (records.length) $('.model-result').innerHTML = records.map(r => noteRow(r, true)).join('')
     } else {
       const summary = fields.has('summary') ? interpret('今日简报', data, date).message : ''
-      result.textContent = await ask(model, question, summary, signal)
+      const answer = await ask(model, question, summary, signal)
+      if (signal.aborted || !editor.open) return
+      modelState(answer ? 'ready' : 'retry', answer || '模型没有返回内容。')
     }
-  } catch {
-    if (!signal.aborted) result.textContent = '模型未能返回结果，请检查服务、所选模型和模式。'
-  } finally {
-    controls.forEach(control => { control.disabled = false })
+  } catch (error) {
+    if (!signal.aborted && editor.open) modelState('retry', error.name === 'TimeoutError'
+      ? '模型处理超时。' : '模型未能返回结果，请检查服务、所选模型和模式。')
   }
 }
 function assistant(query) {
@@ -296,11 +1057,16 @@ function assistant(query) {
       <div class="suggestions">${prompts.map((p, i) =>
         `<button data-act="prompt" data-index="${i}">${p}${icon('ArrowRight')}</button>`).join('')}
         <button data-act="model">本机模型 · Ollama${icon('Sparkles')}</button></div>`)
-    if (query) $('#query').value = ''
     return
   }
-  confirm('本地助手', result.message, () => {
-    const ok = change(d => {
+  if (result.type === 'capture') {
+    return result.entry.kind === 'notes'
+      ? popup(editForm('notes', result.entry.date, result.entry))
+      : popup(smartCaptureForm(result.entry))
+  }
+  const when = result.entry?.date ?? data.tasks.find(t => t.id === result.id)?.date
+  confirm('本地助手', when ? `${result.message}\n日期：${when}` : result.message, async () => {
+    const ok = await change(d => {
       if (result.type === 'focus') {
         d.timer = newTimer(result.minutes)
         start(d)
@@ -318,23 +1084,61 @@ function backup() {
   if (locked && !raw) return alertUser('无法读取存档。')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([raw], { type: 'application/json' }))
-  a.download = `pirten-${date}.json`
+  a.download = `Rysta-${date}.json`
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
 async function restore(file) {
   if (!file) return
+  const input = $('#restore')
   try {
-    if (file.size > 12 * 1024 * 1024) throw Error()
+    if (file.size > 12 * 1024 * 1024) return alertUser('备份超过 12 MB，请选择较小的备份。')
     const next = validate(JSON.parse(await file.text()))
-    confirm('恢复备份', `将用备份中的 ${next.tasks.length} 项任务、${next.notes.length} 条随记、${next.expenses.length} 笔支出和 ${next.sessions.length} 次专注覆盖当前数据。`,
-      () => change(d => {
+    if (!editor.open || !input.isConnected) return
+    const counters = { tasks: '任务', notes: '随记', expenses: '支出', sessions: '专注记录' }
+    const compared = raw
+    const status = timer => {
+      const seconds = Math.ceil(timeLeft(timer, Date.now()) / 1000)
+      const state = timer.until ? (seconds ? '进行中' : '已到期') :
+        timer.remaining < timer.minutes * 60000 ? '已暂停' : '未开始'
+      return `${state}<br>${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`
+    }
+    popup(`${heading('Upload', '恢复备份')}
+      <table class="backup-compare"><thead><tr><th>内容</th><th>当前</th><th>备份</th></tr></thead>
+        <tbody>${Object.entries(counters).map(([key, label]) =>
+          `<tr><th scope="row">${label}</th><td>${locked ? '未知' : data[key].length}</td><td>${next[key].length}</td></tr>`).join('')}
+        <tr><th scope="row">专注计时</th><td>${locked ? '未知' : status(data.timer)}</td><td>${status(next.timer)}</td></tr></tbody>
+      </table>
+      <p class="answer">恢复将覆盖全部记录、当前计时和终端设置，不能撤销。</p>
+      ${raw ? `<button data-act="export">${icon('Download')}先导出当前存档</button>` : ''}
+      <div class="actions"><button data-act="close" autofocus>取消</button>
+        <button class="primary" data-act="confirm">覆盖并恢复</button></div>`)
+    confirmAction = async () => {
+      if (compared !== raw) return alertUser('当前存档已更新，请重新导入并核对。')
+      return await change(d => {
         for (const name of ['format', 'tasks', 'notes', 'expenses', 'sessions', 'timer', 'settings']) d[name] = next[name]
-      }, true), '覆盖并恢复', 'Upload')
-  } catch { alertUser('备份无效，原存档未更改。') }
+      }, true)
+    }
+  } catch {
+    if (editor.open && input.isConnected) alertUser('备份无效，原存档未更改。请选择有效的终端备份。')
+  }
 }
 function switchStation(delta) {
   change(d => { d.settings.scene = (d.settings.scene + delta + stations.length) % stations.length })
+}
+function setCaptureKind(button) {
+  const form = editor.querySelector('form[data-kind="capture"]')
+  if (!form) return
+  const kind = button.dataset.kind
+  const expense = kind === 'expenses'
+  form.elements.kind.value = kind
+  form.elements.text.maxLength = expense ? 100 : 4000
+  form.querySelector('[data-capture-label]').textContent = expense ? '支出项目' : '任务名称'
+  form.querySelector('.capture-expense-fields').hidden = !expense
+  form.querySelector('.capture-task-fields').hidden = expense
+  for (const option of editor.querySelectorAll('[data-act="capture-kind"]')) {
+    option.setAttribute('aria-pressed', option.dataset.kind === kind)
+  }
 }
 function sceneAction(action) {
   if (action === 'reset') scene?.reset()
@@ -343,36 +1147,88 @@ function sceneAction(action) {
 }
 const actions = {
   close: b => closeDialog(b.closest('dialog')),
-  confirm: () => {
-    if (confirmAction?.()) {
-      editor.close()
+  confirm: async () => {
+    if (await confirmAction?.()) {
+      closeEditor()
       alertUser('已更新')
     }
   },
-  add: b => popup(editForm(b.dataset.kind, date)),
+  add: b => popup(editForm(b.dataset.kind, entryDate())),
   edit: b => {
     const { kind, id } = b.dataset
     popup(editForm(kind, date, data[kind].find(r => r.id === id)))
   },
-  delete: () => {
-    const { kind, id } = editor.querySelector('form').dataset
-    confirm('删除记录', '删除后无法撤销。', () => change(d => { d[kind] = d[kind].filter(r => r.id !== id) }), '删除', 'Trash2')
+  delete: () => askExit('delete'),
+  keep: keepDraft,
+  discard: discardDraft,
+  latest: () => {
+    const latest = data[draft.kind].find(row => row.id === draft.id)
+    if (latest) popup(editForm(draft.kind, date, latest))
+    else closeEditor()
   },
-  check: b => change(d => {
-    const row = d.tasks.find(t => t.id === b.dataset.id)
-    row.done = !row.done
-    delete row.sample
-  }),
-  filter: b => { filters.task = Number(b.dataset.index); route() },
+  check: checkTask,
+  'focus-task': b => focusTask(b.dataset.id),
+  'return-task': b => {
+    taskTarget = b.dataset.id
+    if (!cardRows(data, 'tasks', filters, rangeFor('tasks')).some(r => r.id === taskTarget)) {
+      filters.task = 0
+      periods.tasks = { unit: 'all' }
+    }
+    location.hash = 'tasks'
+  },
+  period: b => setPeriod(b.dataset.period, rangeFor().anchor),
+  earlier: () => turnPeriod(-1),
+  later: () => turnPeriod(1),
+  present: () => setPeriod(rangeFor().unit),
+  category: b => {
+    const { category } = b.dataset
+    const origin = category || filters.category
+    filters.category = category === filters.category ? '' : category
+    paintEntries()
+    $(`.stat[data-category="${origin}"]`)?.focus({ preventScroll: true })
+  },
+  'return-month': () => {
+    periods.expenses = filters.ledgerReturn.period
+    filters.category = filters.ledgerReturn.category
+    filters.ledgerReturn = null
+    paintEntries()
+    panel.querySelector('.period-modes [aria-pressed=true]').focus()
+  },
+  filter: b => {
+    filters.task = Number(b.dataset.index)
+    for (const tab of panel.querySelectorAll('[data-act=filter]')) tab.setAttribute('aria-pressed', tab === b)
+    paintEntries()
+  },
+  source: b => {
+    filters.source = b.dataset.source
+    filters.search = ''
+    selectCard(-1)
+    route()
+  },
+  extract: b => {
+    const index = Number(b.dataset.index)
+    if (scene) selectCard(index)
+    else popup(`${heading('Timer', '专注记录')}<p class="answer">${esc(rows[index].text)}\n${esc(rows[index].detail)}</p>`)
+  },
+  eject: ejectCard,
+  'back-card': () => turnCard(-1),
+  'next-card': () => turnCard(1),
   play: toggleTimer,
   restart: () => {
+    if (!canReset()) return
     if (data.timer.until || data.timer.remaining !== data.timer.minutes * 60000) {
-      confirm('重置专注', '本轮未完成的时间不会计入档案。', () => change(d => { d.timer = newTimer(d.timer.minutes) }), '重置', 'RotateCcw')
+      confirm('重置专注', resetWarning(), async () =>
+        canReset() && await change(d => { d.timer = newTimer(d.timer.minutes) }), '重置', 'RotateCcw')
     } else alertUser('计时器已复位')
   },
-  minutes: () => popup(`${heading('Timer', '专注时长')}<form data-kind="timer">
+  minutes: () => canReset() && popup(`${heading('Timer', '专注时长')}<form data-kind="timer">
     <label>分钟<input type="number" min="1" max="120" value="${data.timer.minutes}" name="minutes" required autofocus></label>
     <div class="actions"><button class="primary" type="submit">保存</button></div></form>`),
+  budget: () => popup(`${heading('Wallet', '月预算')}<form data-kind="budget">
+    <label>每月预算 (¥)<input name="amount" inputmode="decimal" aria-describedby="amount-error"
+      value="${data.settings.budget ? (data.settings.budget / 100).toFixed(2) : ''}" placeholder="留空不设预算" autofocus>
+      <small id="amount-error" role="alert" hidden></small></label>
+    <div class="actions"><button class="primary" type="submit">${icon('Check')}保存</button></div></form>`),
   theme: () => change(d => { d.settings.dark = !d.settings.dark }),
   fullscreen: async () => {
     try {
@@ -380,7 +1236,17 @@ const actions = {
       else await document.documentElement.requestFullscreen()
     } catch { alertUser('此浏览器不支持全屏。') }
   },
-  settings: () => popup(settingsForm(data)),
+  settings: () => popup(settingsForm(data, demo)),
+  review: () => popup(reviewDialog(data, date)),
+  'capture-kind': setCaptureKind,
+  'review-go': b => {
+    filters.task = b.dataset.filter === 'pending' ? 1 : 0
+    filters.category = ''
+    filters.search = ''
+    periods.tasks = b.dataset.filter === 'pending' ? { unit: 'all' } : { unit: 'week' }
+    closeEditor()
+    location.hash = `#${b.dataset.hash}`
+  },
   export: backup,
   import: () => $('#restore').click(),
   samples: () => confirm('清除示例', '仅删除尚未改动的示例任务和随记。', () => change(d => {
@@ -389,33 +1255,97 @@ const actions = {
   }), '清除'),
   assistant: () => assistant(''),
   model: connectModel,
+  'stop-model': () => {
+    modelRequest.abort()
+    modelState('retry', '已取消')
+  },
   prompt: b => assistant(prompts[Number(b.dataset.index)]),
   prev: () => switchStation(-1),
   next: () => switchStation(1),
   spin: () => sceneAction('spin'),
   explode: () => sceneAction('explode'),
+  'zoom-in': () => scene?.zoomBy(1.25),
+  'zoom-out': () => scene?.zoomBy(.8),
+  fit: () => scene?.zoomBy(0),
+  loupe: () => scene?.loupe(),
+  survey: () => scene?.survey(),
+  blueprint: () => scene?.blueprint(),
   reset: () => sceneAction('reset')
 }
 document.addEventListener('click', e => {
+  if (!ready) return
+  const link = e.target.closest('.home-card, .home-action, .module .more')
+  if (link?.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    const view = link.hash.slice(1)
+    const normal = { tasks: 'day', focus: 'day', notes: 'all', expenses: 'month' }
+    periods[view] = link.classList.contains('more') ? { unit: 'all' } :
+      periods.home.unit === 'overview' ? { unit: normal[view] } : periods.home
+    if (view === 'tasks') {
+      taskPosition = null
+      filters.task = 0
+    } else if (view === 'expenses') {
+      filters.category = ''
+      filters.ledgerReturn = null
+    } else if (view === 'notes') {
+      filters.source = 'notes'
+      filters.search = ''
+    }
+  }
   const b = e.target.closest('button[data-act]')
   if (b) actions[b.dataset.act](b)
 })
+// A returning wing can cross a stationary pointer. Only real movement starts a preview.
+for (const type of ['pointermove', 'focusin', 'pointerout', 'focusout']) {
+  panel.addEventListener(type, e => {
+    if (restoring || e.pointerType === 'touch') return
+    const slip = e.target.closest('.slip')
+    if (type === 'pointermove' && (selected >= 0 || slip === linked)) return
+    const leaving = type.endsWith('out')
+    if (leaving && (!slip || slip.contains(e.relatedTarget))) return
+    const row = slip && !leaving ? Number(slip.dataset.row) : -1
+    linkRow(row)
+    scene?.hover(row)
+  })
+}
 document.addEventListener('submit', e => {
+  if (!ready) return
   e.preventDefault()
   if (e.target.id === 'command') assistant($('#query').value.trim())
-  else saveForm(e.target)
-})
-document.addEventListener('input', e => {
-  if (e.target.type === 'search') {
-    filters.search = e.target.value
-    paintEntries()
+  else {
+    const submit = e.target.querySelector('[type=submit]')
+    if (submit?.disabled) return
+    if (submit) {
+      submit.disabled = true
+      submit.setAttribute('aria-busy', 'true')
+    }
+    Promise.resolve(saveForm(e.target)).finally(() => {
+      if (submit?.isConnected) {
+        submit.disabled = false
+        submit.removeAttribute('aria-busy')
+      }
+    })
   }
-  if (e.target.type === 'month' && e.target.value) {
-    filters.month = e.target.value
-    paintEntries()
+})
+function search(e) {
+  if (e.target.type !== 'search' || e.isComposing || filters.search === e.target.value) return
+  filters.search = e.target.value
+  paintEntries()
+}
+document.addEventListener('compositionend', search)
+document.addEventListener('input', e => {
+  if (!ready) return
+  search(e)
+  if (e.target.closest('.period-nav') && e.target.matches('input')) {
+    const { anchor, unit } = rangeFor()
+    if (!e.target.value || !e.target.validity.valid) {
+      e.target.value = unit === 'month' ? anchor.slice(0, 7) : anchor
+      return
+    }
+    setPeriod(unit, unit === 'month' ? `${e.target.value}-01` : e.target.value)
   }
 })
 document.addEventListener('change', e => {
+  if (!ready) return
   if (['model', 'mode'].includes(e.target.name)) setModelMode(e.target.name === 'model')
   if (e.target.id === 'restore') {
     restore(e.target.files[0])
@@ -423,7 +1353,10 @@ document.addEventListener('change', e => {
   }
   const opt = e.target.dataset.setting
   if (opt) {
-    if (!change(d => { d.settings[opt] = e.target.checked })) e.target.checked = data.settings[opt]
+    const value = e.target.checked
+    void change(d => { d.settings[opt] = value }).then(ok => {
+      if (!ok) e.target.checked = data.settings[opt]
+    })
     if (opt === 'sound') armSound()
   }
 })
@@ -434,7 +1367,38 @@ document.addEventListener('fullscreenchange', () => {
   hydrate(el.parentNode)
 })
 document.addEventListener('keydown', e => {
+  if (!ready) return
+  if (e.key === 'Escape' && !editor.open && !e.isComposing && scene?.skipIntro()) {
+    e.preventDefault()
+    return
+  }
+  if (!editor.open && panel.open && panel.classList.contains('docked') && !e.isComposing) {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (selected >= 0) ejectCard()
+      else if ($('[data-act=loupe]').getAttribute('aria-pressed') === 'true') actions.loupe()
+      else if (scene?.zoomed()) actions.fit()
+      else closeDialog(panel)
+    } else if (!e.target.matches('input,textarea,select,[contenteditable]') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (selected >= 0) {
+        if (e.key === 'ArrowLeft') actions['back-card']()
+        if (e.key === 'ArrowRight') actions['next-card']()
+      } else if (e.target.matches('.slip > [data-act=extract]') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault()
+        const index = Number(e.target.dataset.index) + (e.key === 'ArrowDown' ? 1 : -1)
+        panel.querySelector(`.slip[data-row="${index}"] > [data-act=extract]`)?.focus()
+      } else if (scene) {
+        const action = { '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'fit', b: 'blueprint' }[e.key.toLowerCase()]
+        if (action && (!e.repeat || action !== 'blueprint')) actions[action]()
+      }
+    }
+    return
+  }
   if (editor.open || panel.open || e.target.matches('input,textarea,select') || e.isComposing) return
+  if (growth && e.key === 'Escape') {
+    location.hash = 'home'
+    return
+  }
   if (e.ctrlKey || e.metaKey) {
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault()
@@ -443,29 +1407,27 @@ document.addEventListener('keydown', e => {
     return
   }
   if (e.altKey || e.repeat) return
-  const fn = { arrowleft: actions.prev, arrowright: actions.next, c: actions.explode, v: actions.explode,
-    escape: actions.reset, j: () => { location.hash = 'notes' }, n: () => popup(editForm('tasks', date)) }[e.key.toLowerCase()]
+  const fn = { j: () => { location.hash = 'notes' }, n: () => popup(editForm('tasks', entryDate())) }[e.key.toLowerCase()]
   if (fn) fn()
 })
 window.addEventListener('hashchange', route)
-window.addEventListener('storage', event => {
-  if ((event.key === key || event.key === null) && localStorage.getItem(key) !== raw) {
-    if (editor.open) editor.close()
-    load()
-    render()
+window.addEventListener('storage', async event => {
+  if ((event.key === signalKey || event.key === null) && await syncStorage() && !editor.open) {
     alertUser('已同步其他窗口的更改')
   }
 })
-load()
-try {
-  scene = createScene($('#world'))
-} catch (error) {
-  console.warn('3D view unavailable:', error)
-  $('#fallback').hidden = false
-  $('.tools').hidden = true
+
+async function boot() {
+  await load()
+  ready = true
+  render()
+  route()
+  tick()
+  setInterval(tick, 500)
+  document.addEventListener('visibilitychange', tick)
 }
-render()
-route()
-tick()
-setInterval(tick, 500)
-document.addEventListener('visibilitychange', tick)
+boot().catch(error => {
+  locked = true
+  $('#storage').textContent = '只读模式'
+  alertUser(error.message || '无法初始化本地存储。')
+})

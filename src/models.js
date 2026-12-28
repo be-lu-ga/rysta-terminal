@@ -21,14 +21,14 @@ export async function localModels(signal) {
 }
 
 export async function ask(model, question, summary, signal) {
-  const system = '你是 PIRTEN 个人终端的只读助手。用简明的中文纯文本回答。不执行命令，不声称已修改存档。'
+  const system = '你是「Rysta的数字终端」的只读助手。用简明的中文纯文本回答。不执行命令，不声称已修改存档。'
   const result = await request('chat', {
     model, stream: false,
     messages: [{ role: 'system', content: system + summary }, { role: 'user', content: question }]
   }, signal)
   const answer = result.message?.content
-  if (typeof answer !== 'string' || !answer.trim()) throw Error('No reply')
-  return answer
+  if (typeof answer !== 'string') throw Error('Invalid reply')
+  return answer.trim()
 }
 
 export async function searchNotes(model, question, notes, signal) {

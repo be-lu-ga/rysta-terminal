@@ -3,14 +3,18 @@ import {
   Maximize, Minimize, Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine,
   SlidersHorizontal, Sparkles, ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw,
   Check, X, ArrowRight, Trash2, Download, Upload, Search, Pencil, Info, Flag,
-  CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis
+  CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
+  Dna, Infinity as Loop, PanelsTopLeft, Aperture, Minus, DraftingCompass, CalendarCheck,
+  ChartNoAxesCombined, Github, RefreshCw
 } from 'lucide'
-import { categories, todayTasks, money, sum, focusMinutes, pad } from './data.js'
+import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewSummary, sessionMinutes } from './data.js'
 
 const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, Maximize, Minimize,
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
   ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
-  Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis }
+  Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
+  Dna, Infinity: Loop, PanelsTopLeft, Aperture, Minus, DraftingCompass, CalendarCheck,
+  ChartNoAxesCombined, Github, RefreshCw }
 const itemIcon = ['Coffee', 'Car', 'BookOpen', 'ShoppingBag', 'Gamepad2', 'Ellipsis']
 export const labels = { tasks: '任务', notes: '随记', expenses: '支出', focus: '专注' }
 const symbols = { tasks: 'ListChecks', notes: 'NotebookPen', expenses: 'Wallet', focus: 'Timer' }
@@ -26,22 +30,110 @@ export function hydrate(root = document) {
 export const tool = (action, title, glyph, extra = '') =>
   `<button type="button" data-act="${action}" data-tip="${title}" ${extra}>${icon(glyph)}</button>`
 export const close = tool('close', '关闭', 'X')
-export const heading = (glyph, title) => `<h2>${icon(glyph)}${title}${close}</h2>`
+export const heading = (glyph, title, id = 'editor-title') => `<h2>${icon(glyph)}<span id="${id}">${title}</span>${close}</h2>`
 const empty = text => `<p class="empty">${text}</p>`
 const monthDay = date => date.slice(5).replace('-', '/')
-const taskRow = (r, full = false) => `
+const periodNames = { overview: '概览', day: '每日', week: '每周', month: '每月', all: '全部' }
+export function periodTitle(range, date) {
+  if (!inPeriod(date, range)) return { day: '当日', week: '当周', month: '当月' }[range.unit]
+  return { day: '今日', week: '本周', month: '本月', all: '全部', overview: '今日' }[range.unit]
+}
+export function periodControls(root, view, range, date) {
+  const { unit, anchor, start, end } = range
+  const modes = root.querySelector('.period-modes')
+  const nav = root.querySelector('.period-nav')
+  if (!modes.childElementCount) {
+    const options = ['day', 'week', 'month']
+    if (view === 'home') options.unshift('overview')
+    else if (view !== 'expenses') options.push('all')
+    modes.style.setProperty('--choices', options.length)
+    modes.innerHTML = options.map(key =>
+      `<button data-act="period" data-period="${key}">${periodNames[key]}</button>`).join('')
+  }
+  for (const [index, button] of [...modes.children].entries()) {
+    const selected = button.dataset.period === unit
+    button.setAttribute('aria-pressed', selected)
+    if (selected) modes.style.setProperty('--offset', `${100 * index}%`)
+  }
+  nav.hidden = !start
+  if (!start) {
+    nav.replaceChildren()
+    return
+  }
+  const month = unit === 'month'
+  if (nav.dataset.unit !== unit || !nav.childElementCount) {
+    const control = unit === 'week' ? '<time aria-live="polite"></time>' :
+      `<input type="${month ? 'month' : 'date'}" aria-label="${month ? '选择月份' : '选择日期'}"
+        min="${month ? '0001-01' : '0001-01-01'}" max="${month ? '9999-12' : '9999-12-31'}">`
+    const name = { day: '天', week: '周', month: '月' }[unit]
+    nav.innerHTML = `${tool('earlier', `上一${name}`, 'ChevronLeft')}${control}${tool('later', `下一${name}`, 'ChevronRight')}
+      ${tool('present', `回到${{ day: '今天', week: '本周', month: '本月' }[unit]}`, 'CalendarCheck')}`
+    nav.dataset.unit = unit
+    hydrate(nav)
+  }
+  if (unit === 'week') {
+    const time = nav.querySelector('time')
+    const label = `${start} 至 ${end}`
+    if (time.title !== label) {
+      time.title = label
+      time.setAttribute('aria-label', label)
+      time.textContent = `${start.replaceAll('-', '/')} 至 ${monthDay(end)}`
+    }
+  } else nav.querySelector('input').value = month ? anchor.slice(0, 7) : anchor
+  nav.querySelector('[data-act=earlier]').disabled = start === '0001-01-01'
+  nav.querySelector('[data-act=later]').disabled = end === '9999-12-31'
+  nav.querySelector('[data-act=present]').disabled = inPeriod(date, range)
+}
+function animateCharts(grid, direction) {
+  for (const anim of grid.getAnimations({ subtree: true })) {
+    if (anim.id === 'chart' || anim.animationName === 'trace-up') anim.cancel()
+  }
+  for (const chart of grid.querySelectorAll('.trace')) {
+    const focus = chart.closest('.home-card-focus')
+    const ledger = chart.closest('.home-card-ledger')
+    const marks = [...chart.querySelectorAll('i, circle:last-of-type')]
+    if (direction < 0) marks.reverse()
+    marks.forEach((mark, i) => {
+      const order = focus || ledger ? i : i % 7 + Math.floor(i / 7)
+      const delay = order * (focus ? 220 / marks.length : 30)
+      const from = mark.matches('circle') ? { strokeDasharray: '0 100' } :
+        { transform: focus ? 'scaleY(.15)' : ledger ? 'scaleX(0)' : 'scale(.15)' }
+      mark.animate([from, {}], { id: 'chart', duration: 360, delay, fill: 'backwards', easing: 'cubic-bezier(.2,.8,.2,1)' })
+    })
+  }
+}
+export function animatePeriod(root, { direction }) {
+  const grid = root.querySelector('.home-grid')
+  if (grid) animateCharts(grid, direction)
+  const parts = root.querySelectorAll('.period-nav :is(time,input), .home-value strong, .total strong, .stat .progress i, .slip-body, .session, .empty')
+  let order = 0
+  for (const part of parts) {
+    const box = part.getBoundingClientRect()
+    if (!box.width || box.bottom < 0 || box.top > innerHeight) continue
+    for (const anim of part.getAnimations()) if (anim.id === 'period') anim.cancel()
+    const delay = Math.min(105, order++ * 24)
+    const from = { opacity: .4 }
+    if (part.matches('.session')) from.clipPath = direction > 0 ? 'inset(0 70% 0 0)' : 'inset(0 0 0 70%)'
+    if (part.matches('.progress i')) from.transform = 'scaleX(0)'
+    part.animate([from, from.clipPath ? { opacity: 1, clipPath: 'inset(0)' } : { opacity: 1 }],
+      { id: 'period', duration: 260, delay, easing: 'cubic-bezier(.16,.78,.18,1)', fill: 'backwards' })
+  }
+}
+const taskCheck = (r, label = '') => `<button class="check" data-act="check" data-id="${r.id}" role="checkbox"
+  aria-checked="${r.done}" aria-label="${esc(r.text)}"><span>${r.done ? icon('Check') : ''}</span>${label}</button>`
+const taskRow = (r, showDate = false) => `
   <div class="task-row ${r.done ? 'done' : ''}">
-    <button class="check" data-act="check" data-id="${r.id}" role="checkbox"
-      aria-checked="${r.done}" aria-label="${esc(r.text)}"><span>${r.done ? icon('Check') : ''}</span></button>
+    ${taskCheck(r)}
     <button class="row-link" data-act="edit" data-kind="tasks" data-id="${r.id}">
       <span>${esc(r.text)}</span>${r.important ? '<b class="priority" title="重要"></b>' : ''}
-      ${full ? `<small>${monthDay(r.date)}</small>` : ''}
-    </button>
+      ${showDate ? `<small>${monthDay(r.date)}</small>` : ''}
+    </button>${r.done ? '' : `<button class="focus-task" data-act="focus-task" data-id="${r.id}"
+      data-tip="为此任务开始专注">${icon('Timer')}</button>`}
   </div>`
 export function noteRow(r, full = false) {
   const [title, ...body] = r.text.split('\n')
   return `<button class="note-row" data-act="edit" data-kind="notes" data-id="${r.id}">
-    <span>${esc(title)}</span><small>${monthDay(r.date)}</small>
+    <span>${esc(title)}</span>${r.kind === 'notes' ? '' : `<small>${monthDay(r.date)}</small>`}
     ${full && body.length ? `<p>${esc(body.join(' '))}</p>` : ''}</button>`
 }
 export function modelForm(names, query) {
@@ -54,18 +146,17 @@ export function modelForm(names, query) {
       <label>问题<input name="question" value="${esc(query)}" required maxlength="4000" autofocus></label>
       <label class="switch" id="summary">附带今日概览（统计数字）<input name="summary" type="checkbox"></label>
       <p id="disclosure">本次将问题和列表前 50 条随记的前 512 个字符发送到本机 Ollama。</p>
-      <button type="submit" class="primary">${icon('ArrowUp')}提交</button>
+      <button type="submit" class="primary">${icon('ArrowUp')}<span>提交</span></button>
+      <button type="button" data-act="stop-model" class="primary" hidden>${icon('X')}停止处理</button>
     </form>
     <div class="model-result" role="status"></div>`
 }
 function expenseRow(r) {
   return `<button class="expense-row" data-act="edit" data-kind="expenses" data-id="${r.id}">
-    ${icon(itemIcon[categories.indexOf(r.category)])}<span>${esc(r.text)}<small>${r.category} · ${monthDay(r.date)}</small></span>
+    ${icon(itemIcon[categories.indexOf(r.category)])}<span>${esc(r.text)}</span>
     <strong>${money(r.cents)}</strong></button>`
 }
-function timer(data) {
-  const running = !!data.timer.until
-  const paused = !running && data.timer.remaining < data.timer.minutes * 60000
+function timer({ running, active, retry }, action) {
   const ticks = Array.from({ length: 60 }, (_, i) =>
     `<line x1="92" y1="4" x2="92" y2="${i % 5 === 0 ? 15 : 10}" transform="rotate(${i * 6} 92 92)" />`).join('')
   return `<div class="dial">
@@ -74,12 +165,86 @@ function timer(data) {
       <circle class="sweep" r="73" cx="92" cy="92" pathLength="100" transform="rotate(-90 92 92)"/>
       <circle class="pivot" r="3.6" cx="92" cy="19"/>
     </svg>
-    <div><strong class="time-left"></strong><span>${running ? '专注中' : paused ? '已暂停' : '专注模式'}</span></div>
+    <div><strong class="time-left"></strong><span>${retry ? '尚未归档' : running ? '专注中' : active ? '已暂停' : '专注模式'}</span></div>
   </div>
   <div class="timer-actions">
-    <button class="primary" data-act="play">${icon(running ? 'Pause' : 'Play')}${running ? '暂停专注' : paused ? '继续专注' : '开始专注'}</button>
+    <button class="primary" data-act="play">${action}</button>
     ${tool('restart', '重置计时', 'RotateCcw')}
   </div>`
+}
+function plot(card, title, content) {
+  const el = $(`.home-card-${card} .trace`)
+  if (el.title === title) return
+  el.title = title
+  el.setAttribute('role', 'img')
+  el.setAttribute('aria-label', title)
+  el.innerHTML = content
+}
+const categoryInk = accent => `--category:#${accent.toString(16).padStart(6, '0')}`
+function bars(values, colors) {
+  const max = Math.max(1, ...values)
+  return values.map((n, i) =>
+    `<i style="--level:${n / max};--delay:${i * 10}ms;${colors ? categoryInk(colors[i]) : ''}"></i>`).join('')
+}
+function dailyValues(records, range, value, overviewDays) {
+  const totals = new Map()
+  for (const r of records) totals.set(r.date, (totals.get(r.date) || 0) + value(r))
+  const start = range.start || shiftPeriod('day', range.anchor, 1 - overviewDays)
+  const length = range.unit === 'month' ? Number(range.end.slice(-2)) : range.start ? 7 : overviewDays
+  return Array.from({ length }, (_, i) => totals.get(shiftPeriod('day', start, i)) || 0)
+}
+function homeDashboard(data, date, { running, active, retry }, range, summary) {
+  const overview = range.unit === 'overview'
+  const title = periodTitle(range, date)
+  const { tasks, notes, done, expenses, total, sessions, minutes } = summary
+  const nextTask = tasks.find(task => !task.done)
+  const focusTask = data.timer.taskId && data.tasks.find(row => row.id === data.timer.taskId)
+  const focusState = retry ? '尚未归档' : running ? '进行中' : active ? '已暂停' : '待开始'
+  const percent = tasks.length ? Math.round(100 * done / tasks.length) : 0
+  plot('tasks', `已完成 ${done} / ${tasks.length}`, `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <circle cx="32" cy="32" r="30" pathLength="36" stroke-dasharray=".22 .78"/>
+    <circle cx="32" cy="32" r="24"/><circle cx="32" cy="32" r="24" pathLength="100"
+      stroke-dasharray="${percent} 100" transform="rotate(-90 32 32)"/>
+    <text x="32" y="36" text-anchor="middle">${percent}%</text></svg>`)
+  const daily = range.unit === 'day'
+  const rhythm = daily ? Array(12).fill(0) : dailyValues(data.sessions, range, s => s.minutes, 7)
+  if (daily) for (const s of sessions) rhythm[Math.floor(new Date(s.until).getHours() / 2)] += s.minutes
+  plot('focus', `${daily ? '从零点起每两小时结束的' : overview ? '近七天' : '逐日'}专注（分钟）：${rhythm.join(' / ')}`, bars(rhythm))
+  const spending = categories.map(c => sum(expenses.filter(row => row.category === c)))
+  plot('ledger', categories.map((c, i) => `${c} ${money(spending[i])}`).join('\n'), bars(spending, categoryColors))
+  const density = daily ? Array.from({ length: 28 }, (_, i) => Number(i < notes.length)) : dailyValues(notes, range, () => 1, 28)
+  plot('notes', daily ? `当日随记 ${notes.length} 篇` :
+    `${overview ? '近 28 天' : '逐日'}随记（篇）：${density.join(' / ')}`, bars(density))
+  const outstanding = tasks.length - done
+  periodControls($('.home-dashboard'), 'home', range, date)
+  $('.home-status').hidden = !overview
+  $('#workspace-title').textContent = `${title}工作台`
+  $('.home-card-tasks small').textContent = $('#task-heading').textContent = $('#home-task-action').textContent = `${title}任务`
+  $('.home-card-focus small').textContent = `${title}专注`
+  $('.home-card-ledger small').textContent = overview ? '本月支出' : `${title}支出`
+  $('.home-card-notes small').textContent = overview ? '随记档案' : `${title}随记`
+  $('#note-heading').textContent = overview ? '最近随记' : `${title}随记`
+  $('#home-brief').textContent = `${outstanding} 项待办 · ${sessions.length} 轮专注 · ${minutes} 分钟`
+  $('#home-task-count').textContent = `${done} / ${tasks.length}`
+  $('#home-task-state').textContent = nextTask ? '待办' : done ? '已完成' : '暂无任务'
+  $('#home-task-next').textContent = nextTask?.text || ''
+  $('#home-focus-minutes').textContent = `${pad(minutes)} MIN`
+  $('#home-focus-state').textContent = active ? focusState : `${sessions.length} 轮`
+  $('#home-focus-action').textContent = active ? '返回专注' : '进入专注'
+  const longest = sessions.reduce((max, s) => Math.max(max, s.minutes), 0)
+  $('#home-focus-task').textContent = active ? focusTask?.text || '独立专注' : longest ? `最长 ${longest} 分钟` : focusState
+  $('#home-expense-total').textContent = money(total)
+  $('#home-expense-month').textContent = `${expenses.length} 笔`
+  const top = Math.max(...spending)
+  $('#home-expense-last').textContent = top ? `${categories[spending.indexOf(top)]} · ${money(top)}` : '尚无记录'
+  $('#home-note-count').textContent = pad(notes.length)
+  $('#home-note-words').textContent = `${notes.reduce((n, r) => n + r.text.length, 0)} 字`
+  $('#home-note-last').textContent = notes[0]?.text.split('\n', 1)[0] || '暂无随记'
+  for (const value of document.querySelectorAll('.home-value strong')) value.classList.toggle('long', value.textContent.length > 9)
+  const mode = document.documentElement.dataset.demo ? 'DEMO' : 'LOCAL'
+  $('#home-status').textContent = `${mode} / ${retry ? 'RETRY' : running ? 'FOCUSING' : 'READY'}`
+  $('#home-note-line').textContent = overview ? `近七天新增 ${density.slice(-7).reduce((a, b) => a + b, 0)} 篇随记` :
+    `${new Set(notes.map(r => r.date)).size} 天有随记 · 共 ${notes.length} 篇`
 }
 export function renderTimer(ms, duration) {
   const s = Math.ceil(ms / 1000)
@@ -91,57 +256,233 @@ export function renderTimer(ms, duration) {
     el.style.strokeDashoffset = 100 * (1 - ms / duration)
   })
 }
-export function dashboard(data, date) {
-  const tasks = todayTasks(data, date)
-  const done = tasks.filter(t => t.done).length
+export function dashboard(data, date, state, range) {
+  const summary = periodSummary(data, range)
+  const { tasks, notes, done } = summary
+  const dated = range.unit === 'week' || range.unit === 'month'
   const progress = tasks.length ? done / tasks.length : 0
   $('#count').innerHTML = `<b>${done}</b> / ${tasks.length}`
   $('.progress div').style.width = `${progress * 100}%`
-  $('#tasks').innerHTML = tasks.slice(0, 4).map(r => taskRow(r)).join('') || empty('今天还没有任务')
-  $('#notes').innerHTML = data.notes.slice(0, 2).map(r => noteRow(r)).join('') || empty('暂无随记')
-  $('#timer').innerHTML = timer(data)
+  $('#tasks').innerHTML = tasks.slice(0, 4).map(r => taskRow(r, dated)).join('') || empty('暂无任务')
+  $('#notes').innerHTML = notes.slice(0, 2).map(r => noteRow(r)).join('') || empty('暂无随记')
+  const { running, active, retry } = state
+  const glyph = icon(retry ? 'RotateCcw' : running ? 'Pause' : 'Play')
+  const command = retry ? '重试归档' : running ? '暂停' : active ? '继续' : '开始'
+  const label = retry ? command : `${command}专注`
+  document.body.toggleAttribute('data-retry', retry)
+  if (document.body.dataset.view === 'home' || !document.body.dataset.view) $('#timer').innerHTML = timer(state, glyph + label)
+  else $('#timer').replaceChildren()
+  homeDashboard(data, date, state, range, summary)
+  const rotor = $('.rotor-time button')
+  rotor.setAttribute('aria-label', label)
+  rotor.querySelector('.rotor-action').innerHTML = glyph + command
   const theme = $('[data-act="theme"]')
   theme.innerHTML = icon(data.settings.dark ? 'Sun' : 'Moon')
   theme.dataset.tip = data.settings.dark ? '浅色模式' : '深色模式'
   document.documentElement.dataset.theme = data.settings.dark ? 'dark' : 'light'
+  if (data.settings.reduce && document.documentElement.dataset.reduce !== 'true') {
+    for (const animation of document.getAnimations()) {
+      if (animation.id === 'period' || animation.id === 'chart') animation.cancel()
+    }
+  }
   document.documentElement.dataset.reduce = data.settings.reduce
   hydrate()
   return progress
 }
+
+export function reviewDialog(data, date) {
+  const review = reviewSummary(data, date)
+  const rate = review.tasks.length ? Math.round(100 * review.done / review.tasks.length) : 0
+  const overdue = review.overdue
+  const next = review.nextTask
+  const top = review.topCategory
+  const taskAction = overdue.length ? '查看逾期待办' : '查看本周任务'
+  return `${heading('CalendarCheck', '本周回顾')}
+    <p class="review-period">${review.range.start} 至 ${review.range.end}</p>
+    <div class="review-grid">
+      <div class="review-stat"><span>任务完成</span><strong>${review.done} / ${review.tasks.length}</strong><small>${rate}%</small></div>
+      <div class="review-stat"><span>专注时间</span><strong>${review.minutes} min</strong><small>${review.sessions.length} 轮</small></div>
+      <div class="review-stat"><span>记录支出</span><strong>${money(review.total)}</strong><small>${review.expenses.length} 笔</small></div>
+      <div class="review-stat"><span>有记录的天数</span><strong>${review.activeDays} 天</strong><small>${review.notes.length} 篇随记</small></div>
+    </div>
+    <section class="review-section">
+      <div class="review-section-title"><span>下一步</span><b>${next ? 'OPEN' : 'CLEAR'}</b></div>
+      <p>${next ? esc(next.text) : '本周没有未完成待办。'}</p>
+      ${next ? `<small>${next.date}${next.important ? ' · 重要' : ''}</small>` : ''}
+    </section>
+    <section class="review-section">
+      <div class="review-section-title"><span>需要处理</span><b>${overdue.length ? `${overdue.length} 项逾期` : '无逾期'}</b></div>
+      ${overdue.length ? `<ul class="review-list">${overdue.slice(0, 3).map(task =>
+        `<li><span>${esc(task.text)}</span><time>${task.date}</time></li>`).join('')}</ul>
+        ${overdue.length > 3 ? `<small>还有 ${overdue.length - 3} 项逾期待办</small>` : ''}` :
+        '<p class="review-muted">当前没有超过日期仍未完成的任务。</p>'}
+    </section>
+    <section class="review-section review-footnote">
+      <div><span>本周重点支出</span><strong>${top ? `${esc(top.category)} · ${money(top.cents)}` : '尚无记录'}</strong></div>
+      <div><span>记录密度</span><strong>${review.activeDays} / 7 天</strong></div>
+    </section>
+    <div class="actions review-actions">
+      <button type="button" data-act="close">关闭</button>
+      <button type="button" class="primary" data-act="review-go" data-hash="tasks" data-filter="${overdue.length ? 'pending' : 'all'}">
+        ${icon('ListChecks')}<span>${taskAction}</span>
+      </button>
+    </div>`
+}
+
 export function panelShell(kind, filters) {
-  const add = kind === 'focus' ? tool('minutes', '设置时长', 'SlidersHorizontal') :
-    `<button data-act="add" data-kind="${kind}" class="primary">${icon('Plus')}新增${labels[kind]}</button>`
+  const source = kind === 'notes' ? filters.source : kind
+  const add = source === 'focus' ? tool('minutes', '设置时长', 'SlidersHorizontal') : source === 'sessions' ? '' :
+    tool('add', `新增${labels[source]}`, 'Plus', `data-kind="${source}"`)
   const filter = {
-    tasks: `<div class="segments">${['今天', '待办', '全部', '已完成'].map((label, i) =>
-      `<button data-act="filter" data-index="${i}" aria-pressed="${i === filters.task}">${label}</button>`).join('')}</div>`,
-    notes: `<label class="search">${icon('Search')}<input type="search" aria-label="搜索随记" placeholder="搜索随记" value="${esc(filters.search)}"></label>`,
-    expenses: `<input type="month" aria-label="账本月份" value="${filters.month}">`,
+    tasks: `<div class="segments" role="group" aria-label="任务状态">${['所有状态', '待办', '已完成'].map((label, i) =>
+      `<button data-act="filter" data-index="${i}" aria-pressed="${i === filters.task}">${label}<small></small></button>`).join('')}</div>`,
+    notes: `<div class="segments sources">${['notes', 'tasks', 'sessions'].map((key, i) =>
+      `<button data-act="source" data-source="${key}" aria-pressed="${source === key}">${['随记', '任务', '专注'][i]}</button>`).join('')}</div>
+      <label class="search">${icon('Search')}<input type="search" aria-label="搜索档案" placeholder="搜索${labels[source] ?? '专注'}" value="${esc(filters.search)}"></label>`,
+    expenses: '',
     focus: ''
   }[kind]
-  return `${heading(symbols[kind], { expenses: '消费账本', tasks: '任务清单', notes: '随记', focus: '专注档案' }[kind])}
-    <div class="panel-controls">${filter}${add}</div><div class="entries"></div>`
+  const title = { expenses: '消费账本', tasks: '任务清单', notes: '记录档案', focus: '专注档案' }[kind]
+  const budget = kind === 'expenses' ? tool('budget', '设置月预算', 'SlidersHorizontal') : ''
+  return `<h2>${icon(symbols[kind])}<span id="panel-title">${title}</span>${budget}${add}${close}</h2>
+    <div class="panel-controls">
+      <div class="period-modes" role="group" aria-label="记录周期"></div>
+      <div class="period-nav"></div>${filter}
+    </div><div class="entries"></div>`
 }
-export function entries(data, date, kind, filters) {
-  if (kind === 'tasks') {
-    const list = data.tasks.filter(r => [r.date === date, !r.done, true, r.done][filters.task])
-    return list.map(r => taskRow(r, true)).join('') || empty('没有符合条件的任务')
+function paperFields(row) {
+  const date = `<span><small>DATE</small><b>${esc(row.date)}</b></span>`
+  if (row.kind === 'tasks') {
+    const stateText = row.done ? 'COMPLETE' : row.overdue ? 'OVERDUE' : row.important ? 'PRIORITY' : 'OPEN'
+    return {
+      caption: `TASK / ${stateText}`,
+      state: row.done ? 'done' : stateText.toLowerCase(),
+      stateText,
+      stamp: row.done ? 'CLOSED' : row.important ? 'P1' : 'TODO',
+      fields: `${date}<span><small>STATE</small><b>${row.done ? '已完成' : row.overdue ? '已逾期' : '待办'}</b></span>
+        <span><small>ROUTE</small><b>${row.important ? '重要事项' : '日常清单'}</b></span>`
+    }
   }
-  if (kind === 'notes') {
-    const list = data.notes.filter(r => r.text.toLowerCase().includes(filters.search.trim().toLowerCase()))
-    return list.map(r => noteRow(r, true)).join('') || empty('没有符合条件的随记')
+  if (row.kind === 'expenses') {
+    return {
+      caption: `LEDGER / ${row.category}`,
+      state: 'ledger',
+      stateText: 'LEDGER',
+      stamp: 'CNY',
+      fields: `${date}<span><small>AMOUNT</small><b>${money(row.cents)}</b></span>
+        <span><small>SHARE</small><i class="paper-share"><i style="width:${Math.round(row.weight * 100)}%"></i></i></span>`
+    }
+  }
+  if (row.kind === 'sessions') {
+    return {
+      caption: 'FOCUS / SESSION',
+      state: 'focus',
+      stateText: 'SESSION',
+      stamp: 'TRACE',
+      fields: `${date}<span><small>TRACE</small><b>${esc(row.detail)}</b></span>
+        <span><small>MODE</small><b>专注归档</b></span>`
+    }
+  }
+  return {
+    caption: 'FIELD / NOTE',
+    state: 'note',
+    stateText: 'NOTE',
+    stamp: 'TEXT',
+    fields: `${date}<span><small>LENGTH</small><b>${row.text.length} 字</b></span>
+      <span><small>FORMAT</small><b>文字记录</b></span>`
+  }
+}
+export function cassette(rows, index, preview = false) {
+  const { kind, text, date, id, detail } = rows[index]
+  const edit = kind === 'sessions' || preview ? '' : tool('edit', '编辑记录', 'Pencil', `data-kind="${kind}" data-id="${id}"`)
+  const title = text.split('\n', 1)[0]
+  const profile = paperFields(rows[index])
+  const status = `<strong class="paper-detail">${esc(detail)}</strong>`
+  return `<article class="paper-card" data-id="${id}" data-kind="${kind}" data-state="${profile.state}"
+      style="--position:${100 * (index + 1) / rows.length}%;${kind === 'expenses' ? categoryInk(rows[index].accent) : ''}"
+      aria-label="${esc(labels[kind] ?? '专注')}：${esc(title)}">
+    <div class="paper-head"><span class="paper-code">${pad(index + 1)}</span>
+      <span class="paper-kind">${icon(symbols[kind] ?? 'Timer')}<span>${labels[kind] ?? '专注'}</span></span>
+      <span class="paper-state"><i aria-hidden="true"></i>${profile.stateText}</span><span class="paper-series">${profile.caption}</span>
+      <time>${date}</time>${edit}${preview ? '' : tool('eject', '收回卡片', 'X')}</div>
+    <div class="paper-text" tabindex="0">
+      <div class="paper-copy"><div class="paper-overline"><small class="paper-kicker">${profile.caption}</small><span class="paper-stamp">${profile.stamp}</span></div>
+        <span class="paper-title">${esc(title)}</span><span class="paper-body">${esc(text.slice(title.length))}</span>
+        <div class="paper-rule" aria-hidden="true"><i></i><span></span></div></div>
+      <aside class="paper-data">${profile.fields}</aside>
+    </div>
+    <div class="paper-foot">${kind === 'tasks' && !preview ? taskCheck(rows[index], status) : status}
+      ${rows.length > 1 && !preview ? `${tool('back-card', '上一张', 'ChevronLeft')}<small>${index + 1} / ${rows.length}</small>${tool('next-card', '下一张', 'ChevronRight')}` : '<span class="bars"></span>'}</div>
+  </article>`
+}
+
+const slip = (html, row, i) => {
+  const state = row.kind === 'tasks' ? (row.done ? 'done' : row.overdue ? 'overdue' : row.important ? 'important' : 'pending') : row.kind
+  const detail = row.kind === 'expenses' ? row.category : row.detail
+  return `<article class="slip" data-row="${i}" data-id="${row.id}" data-kind="${row.kind}" data-state="${state}"
+      ${row.kind === 'expenses' ? `style="--share:${row.weight * 100}%;${categoryInk(row.accent)}"` : ''}
+      aria-label="${String(i + 1).padStart(2, '0')} ${esc(labels[row.kind] ?? '专注')}：${esc(row.text)}">
+    <div class="slip-head"><span class="slip-index">${pad(i + 1)}</span>
+      <span class="slip-tag">${esc(detail)}</span><time datetime="${row.date}">${monthDay(row.date)}</time></div>
+    <div class="slip-body">${html}</div>
+    ${tool('extract', '抽出卡片', 'PanelsTopLeft', `data-index="${i}"`)}</article>`
+}
+export function entries(data, date, kind, filters, rows, phase, range, ledger) {
+  if (kind === 'tasks') {
+    const tasks = filters.task ? periodRows(data.tasks, range) : rows
+    const done = tasks.filter(r => r.done).length
+    const counts = [tasks.length, tasks.length - done, done]
+    document.querySelectorAll('#panel [data-act=filter] small').forEach((el, i) => { el.textContent = counts[i] })
+  }
+  if (kind === 'tasks' || kind === 'notes') {
+    return rows.map((r, i) => slip(r.kind === 'sessions' ?
+      `<button class="note-row" data-act="extract" data-index="${i}"><span>${esc(r.text)}</span></button>`
+      : r.kind === 'tasks' ? taskRow(r) : noteRow(r, true), r, i)).join('') ||
+      empty(kind === 'tasks' ? '没有符合条件的任务' : '没有符合条件的记录')
   }
   if (kind === 'expenses') {
-    const list = data.expenses.filter(r => r.date.startsWith(filters.month)).sort((a, b) => b.date.localeCompare(a.date))
-    const total = sum(list)
-    const stats = categories.map(c => [c, sum(list.filter(r => r.category === c))]).filter(([, n]) => n)
-    return `<div class="total"><span>本月支出 · ${list.length} 笔</span><strong>${money(total)}</strong></div>
-      ${stats.map(([name, n]) => `<div class="stat"><span>${name}</span>
-        <div class="progress"><div style="width:${n / total * 100}%"></div></div>${money(n)}</div>`).join('')}
-      <h3>支出明细</h3>${list.map(expenseRow).join('') || empty('本月尚无记录')}`
+    const { category, ledgerReturn } = filters
+    const { count, total, stats, budget, usage } = ledger
+    return `${ledgerReturn ? `<button data-act="return-month">${icon('ChevronLeft')}返回 ${ledgerReturn.title}</button>` : ''}
+      <div class="total"><span>${{ day: '当日', week: '全周', month: '全月' }[range.unit]}支出 · ${count} 笔</span><strong>${money(total)}</strong></div>
+      ${budget ? `<div class="budget${usage > 1 ? ' over' : ''}">
+        <span>月预算 ${money(budget)}</span><b>${usage > 1 ? '超支' : '剩余'} ${money(Math.abs(budget - total))}</b>
+        <div class="progress"><div style="width:${Math.min(100, 100 * usage)}%"></div></div></div>` : ''}
+      ${stats.map(({ name, cents: n, accent }) => `<button class="stat" data-act="category" data-category="${name}"
+        style="${categoryInk(accent)}" aria-pressed="${name === category}">
+        <span>${name}</span><span class="progress"><i style="width:${n / total * 100}%"></i></span>${money(n)}</button>`).join('')}
+      <h3 class="subtotal" aria-live="polite">${category ? `${category}小计 · ${rows.length} 笔 · ${money(sum(rows))}
+        <button data-act="category" data-category="">全部</button>` : '支出明细'}</h3>
+      ${rows.map((r, i) => slip(expenseRow(r), r, i)).join('') || empty(category ? '该分类暂无记录' : '本期尚无记录')}`
   }
-  return `${timer(data)}<div class="total"><span>今日已专注</span><strong>${focusMinutes(data, date)} min</strong></div>
-    <h3>已完成的专注</h3>${data.sessions.map(s =>
-      `<div class="session"><span>${s.date} · ${new Date(s.until).toTimeString().slice(0, 5)}</span>${s.minutes} 分钟</div>`).join('') || empty('暂无完成记录')}`
+  const history = periodRows(data.sessions, range)
+  const minutes = sessionMinutes(history)
+  $('#focus-rail-minutes').textContent = `${pad(minutes)} MIN / ${range.unit.toUpperCase()}`
+  const active = data.timer.until || data.timer.remaining < data.timer.minutes * 60000
+  const recent = !active && history[0]
+  const tasks = new Map(data.tasks.map(task => [task.id, task]))
+  const task = tasks.get(data.timer.taskId || recent?.taskId)
+  const context = task ? `<div class="focus-context"><div><span>${recent ? '上次任务' : '当前任务'}</span><strong>${esc(task.text)}</strong></div>
+    <button class="return-task" data-act="return-task" data-id="${task.id}">${icon('ChevronLeft')}返回任务</button></div>` : ''
+  const sessions = history.map(s => {
+    const linked = tasks.get(s.taskId)
+    return `<div class="session"><time>${s.date} / ${new Date(s.until).toTimeString().slice(0, 5)}</time>
+      <span>${esc(linked?.text || '独立专注')}</span><strong>${s.minutes} 分钟</strong></div>`
+  }).join('')
+  return `${context}<div class="focus-panel-status"><span>当前节奏</span><strong>${phase}</strong></div>
+    <div class="focus-panel-setting"><span>本轮时长</span><strong>${data.timer.minutes} MIN</strong></div>
+    <div class="total"><span>${periodTitle(range, date)}专注 · ${history.length} 轮</span><strong>${minutes} min</strong></div>
+    <h3>已完成的专注</h3>${recent ? `<button class="write-note" data-act="add" data-kind="notes">${icon('NotebookPen')}写随记</button>` : ''}
+    ${sessions || empty('暂无完成记录')}`
+}
+export function conflictMessage(row) {
+  const detail = row?.category ? `${row.category} · ${money(row.cents)}` :
+    row?.done === undefined ? '' : `${row.done ? '已完成' : '待办'}${row.important ? ' · 重要' : ''}`
+  return `<div class="conflict" role="alert">
+    <strong>其他窗口已${row ? '修改' : '删除'}此记录</strong>
+    ${row ? `<p>${row.date} ${detail}\n${esc(row.text)}</p>` : ''}
+    <button type="button" data-act="latest">${row ? '采用最新版本' : '放弃草稿'}</button>
+  </div>`
 }
 export function editForm(kind, date, row) {
   const text = esc(row?.text || '')
@@ -152,19 +493,49 @@ export function editForm(kind, date, row) {
     <form data-kind="${kind}" data-id="${row?.id || ''}">
       ${kind === 'notes' ? `<label>随记内容<textarea name="text" rows="7" maxlength="4000" required autofocus>${text}</textarea></label>` :
         `<label>${expense ? '支出项目' : '任务名称'}<input name="text" maxlength="100" required autofocus value="${text}"></label>`}
-      ${expense ? `<div class="pair"><label>金额 (¥)<input name="amount" inputmode="decimal" required maxlength="10"
-        value="${row ? (row.cents / 100).toFixed(2) : ''}" placeholder="0.00"></label>
+      ${expense ? `<div class="pair"><label>金额 (¥)<input name="amount" inputmode="decimal" aria-required="true" aria-describedby="amount-error"
+        value="${row ? (row.cents / 100).toFixed(2) : ''}" placeholder="0.00">
+        <small id="amount-error" role="alert" hidden></small></label>
         <label>分类<select name="category">${categories.map(c => `<option ${row?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>` : ''}
       <label>日期<input name="date" type="date" min="0001-01-01" max="9999-12-31" required value="${value}"></label>
       ${kind === 'tasks' ? `<label class="switch">${icon('Flag')}标为重要<input type="checkbox" name="important" ${row?.important ? 'checked' : ''}></label>` : ''}
       <div class="actions">${del}<button class="primary" type="submit">${icon('Check')}保存</button></div>
     </form>`
 }
-export function settingsForm(data) {
+export function smartCaptureForm(result) {
+  const expense = result.kind === 'expenses'
+  const task = result.kind === 'tasks'
+  const text = esc(result.text || '')
+  const amount = esc(result.amount || '')
+  return `${heading('Sparkles', '智能填写')}
+    <p class="answer capture-summary">${esc(result.message)}</p>
+    <div class="segments capture-kind" role="group" aria-label="记录类型">
+      <button type="button" data-act="capture-kind" data-kind="tasks" aria-pressed="${task}">${icon('ListChecks')}任务</button>
+      <button type="button" data-act="capture-kind" data-kind="expenses" aria-pressed="${expense}">${icon('Wallet')}账单</button>
+    </div>
+    <form data-kind="capture">
+      <input type="hidden" name="kind" value="${result.kind}">
+      <label><span data-capture-label>${task ? '任务名称' : '支出项目'}</span>
+        <input name="text" maxlength="100" required autofocus value="${text}"></label>
+      <div class="pair capture-expense-fields" ${expense ? '' : 'hidden'}>
+        <label>金额 (¥)<input name="amount" inputmode="decimal" value="${amount}" placeholder="0.00">
+          <small id="amount-error" role="alert" hidden></small></label>
+        <label>分类<select name="category">${categories.map(c => `<option ${result.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      </div>
+      <label>日期<input name="date" type="date" min="0001-01-01" max="9999-12-31" required value="${result.date}"></label>
+      <label class="switch capture-task-fields" ${task ? '' : 'hidden'}>${icon('Flag')}标为重要<input type="checkbox" name="important" ${result.important ? 'checked' : ''}></label>
+      <div class="actions"><button class="primary" type="submit">${icon('Check')}保存</button></div>
+    </form>`
+}
+export function settingsForm(data, demo) {
   const samples = [...data.tasks, ...data.notes].some(r => r.sample)
-  return `${heading('Settings', '终端设置')}
+  const preferences = `${heading('Settings', '终端设置')}
     ${[['dark', '深色模式'], ['reduce', '减少动态效果'], ['sound', '专注结束提示音']].map(([name, label]) =>
-      `<label class="switch">${label}<input type="checkbox" data-setting="${name}" ${data.settings[name] ? 'checked' : ''}></label>`).join('')}
+      `<label class="switch">${label}<input type="checkbox" data-setting="${name}" ${(data.settings[name] ?? true) ? 'checked' : ''}></label>`).join('')}`
+  if (demo) return `${preferences}
+    <a class="more" href="./">退出演示${icon('ArrowRight')}</a>
+    <p class="hint">演示数据 · 刷新后还原</p>`
+  return `${preferences}
     <h3>本机数据</h3>
     <div class="pair">
       <button data-act="export">${icon('Download')}导出备份</button>
@@ -172,5 +543,6 @@ export function settingsForm(data) {
       <input type="file" id="restore" accept=".json" hidden>
     </div>
     ${samples ? '<button data-act="samples" class="clear-samples">清除示例任务和随记</button>' : ''}
-    <p class="hint">PIRTEN / 01 · 此浏览器本地存储 · 备份为明文 JSON</p>`
+    <div><a class="more" href="?demo=1">${icon('LayoutGrid')}查看演示数据${icon('ArrowRight')}</a></div>
+    <p class="hint">Rysta的数字终端 · 此浏览器本地存储 · 备份为明文 JSON</p>`
 }

@@ -12,7 +12,7 @@ try {
   const requests = []
   page.on('request', r => { if (r.url().startsWith('http://127.0.0.1:11434/')) requests.push(r.url()) })
   await page.goto(process.env.BASE_URL || 'http://127.0.0.1:4317/')
-  await page.waitForSelector('#world[data-ready]')
+  await page.waitForSelector('body[data-view=home]')
   for (const note of ['Study Fourier transforms and analog circuits', 'Piano practice and concert schedule']) {
     await page.click('.notes [data-act=add]')
     await page.fill('textarea', note)

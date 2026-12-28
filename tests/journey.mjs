@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict'
+import { replaceStored, stored } from './storage-helper.mjs'
+
+const saved = page => stored(page)
+const save = '#editor [type=submit]'
+const view = (page, name) => page.click(`nav a[href="#${name}"]`)
+
+async function taskFeedback(page) {
+  await view(page, 'tasks')
+  await page.waitForSelector('#world[data-intro=done]')
+  await page.click('[data-act=filter][data-index="1"]')
+  const first = page.locator('#panel .check').first()
+  const { tasks } = await saved(page)
+  await first.focus()
+  await first.press('Space')
+  await page.waitForSelector('#panel .entries [inert]')
+  const frame = await page.locator('#panel .entries [inert]').evaluate(feedback => ({
+    text: feedback.innerText, height: feedback.offsetHeight, check: !!feedback.querySelector('svg'),
+    focus: document.activeElement.dataset.id, count: document.querySelectorAll('#panel .slip').length
+  }))
+  assert.ok((await saved(page)).tasks[0].done)
+  assert.ok(frame.text?.includes(tasks[0].text) && frame.height && frame.check, 'pending task disappeared before completion feedback')
+  assert.equal(frame.focus, tasks[1].id)
+  assert.equal(frame.count, 2)
+  await page.waitForSelector('#panel .entries [inert]', { state: 'detached' })
+  await page.click('#toast button')
+  assert.deepEqual((await saved(page)).tasks, tasks)
+  await page.setViewportSize({ width: 901, height: 480 })
+  await page.locator('#panel .check').last().evaluate(button => {
+    button.focus()
+    button.scrollIntoView({ block: 'end' })
+    button.click()
+  })
+  await page.waitForSelector('#panel .entries [inert] svg')
+  const visible = await page.locator('#panel .entries [inert] svg').evaluate(mark => {
+    const box = mark.getBoundingClientRect()
+    return box.bottom <= innerHeight && box.top >= document.querySelector('#panel').getBoundingClientRect().top
+  })
+  assert.ok(visible, 'last completion mark scrolled out of view')
+  await page.click('#toast button')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const last = page.locator('.port .check').last()
+  await last.focus()
+  await last.click()
+  await page.waitForSelector('#panel .entries [inert]')
+  assert.ok(await page.locator('#panel :is(.check,[data-act=filter]):focus').count(),
+    'completion lost keyboard focus')
+  await page.waitForSelector('#panel .entries [inert]', { state: 'detached' })
+  await page.click('#toast button')
+  assert.equal(await page.locator('#panel .entries [inert]').count(), 0)
+  const before = await saved(page)
+  assert.deepEqual(before.tasks.filter(t => !t.done).map(t => t.id),
+    tasks.filter(t => !t.done).map(t => t.id))
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put
+    IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError') }
+    window.allowWrites = () => { IDBObjectStore.prototype.put = put }
+  })
+  await first.press('Space')
+  await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('未保存'))
+  assert.match(await page.innerText('#toast'), /未保存/)
+  assert.equal(await page.locator('#panel .entries [inert]').count(), 0)
+  assert.deepEqual(await saved(page), before)
+}
+
+async function manualScroll(page) {
+  const seeded = await stored(page)
+  seeded.tasks = Array.from({ length: 40 }, (_, i) => ({ ...seeded.tasks[0], id: `t-${i}`, text: `任务 ${i}` }))
+  await replaceStored(page, seeded)
+  await page.reload()
+  await view(page, 'tasks')
+  await page.waitForSelector('#leaders g[data-index="23"]')
+  // Sample both wings away from the two overlapping fins at the crossing.
+  const anchors = await page.evaluate(() => [3, 23].map(i => {
+    const dot = document.querySelector(`#leaders g[data-index="${i}"] circle`)
+    return { id: `t-${i}`, x: dot.cx.baseVal.value, y: dot.cy.baseVal.value }
+  }))
+  const positions = () => page.locator('#panel, .port').evaluateAll(rails => rails.map(el => el.scrollTop))
+  for (const [side, { id, x, y }] of anchors.entries()) {
+    await page.mouse.move(1, 1)
+    await page.evaluate(() => {
+      document.querySelector('#panel').scrollTop = document.querySelector('.port').scrollTop = 700
+    })
+    await page.mouse.move(x, y)
+    assert.equal(await page.getAttribute('.slip.linked', 'data-id'), id)
+    await page.locator(side ? '.port' : '#panel').evaluate(el => { el.scrollTop += 80 })
+    await page.waitForTimeout(250)
+    assert.deepEqual(await positions(), side ? [700, 780] : [780, 700], 'hover overrode manual scrolling')
+    await page.mouse.move(1, 1)
+    await page.mouse.move(x, y)
+    await page.waitForFunction(id => {
+      const row = document.querySelector('.slip.linked')
+      if (row?.dataset.id !== id) return false
+      const list = row.closest('.port, #panel').getBoundingClientRect()
+      const rect = row.getBoundingClientRect()
+      return rect.top >= list.top - 1 && rect.bottom <= list.bottom + 1
+    }, id)
+    assert.equal((await positions())[1 - side], 700, 'auto reveal scrolled the other column')
+  }
+  await page.mouse.move(1, 1)
+  const before = await positions()
+  const { x, y, width, height } = await page.locator('#world').boundingBox()
+  const enlarge = (point, center) => center + 1.25 * (point - center)
+  await page.keyboard.press('+')
+  await page.waitForSelector('#world[data-zoom="1.25"]')
+  await page.mouse.click(enlarge(anchors[0].x, x + width / 2), enlarge(anchors[0].y, y + height / 2))
+  await page.waitForSelector('#world[data-card=open]')
+  assert.equal(await page.getAttribute('.paper-card', 'data-id'), anchors[0].id)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#world[data-card=closed]:focus')
+  assert.ok(await page.locator('#panel').isHidden())
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('#leaders g')
+  assert.deepEqual(await positions(), before, 'close-up disturbed the overview scroll positions')
+}
+
+async function tasks(page) {
+  await view(page, 'tasks')
+  await page.waitForSelector('#world[data-ready]')
+  await page.click('[data-act=filter][data-index="1"]')
+  await page.locator('.slip .check').first().click()
+  assert.equal(await page.locator('#panel .entries [inert]').count(), 0)
+  assert.match(await page.textContent('#toast'), /撤销/)
+  await page.click('#toast button')
+  assert.equal((await saved(page)).tasks[0].done, false)
+  await view(page, 'home')
+  await page.click('.home-action[href="#tasks"]')
+  assert.equal(await page.getAttribute('[data-act=filter][aria-pressed=true]', 'data-index'), '0')
+  await page.click('#panel [data-period=all]')
+  const start = page.locator('.port .focus-task').last()
+  const taskId = await start.getAttribute('data-id')
+  await start.click()
+  await page.waitForSelector('body[data-view=focus]')
+  const { timer } = await saved(page)
+  await view(page, 'home')
+  assert.match(await page.innerText('.home-action.primary'), /返回专注/)
+  await page.click('.home-action.primary')
+  assert.equal((await saved(page)).timer.until, timer.until)
+  await page.clock.setFixedTime(new Date(timer.until - 65000))
+  await page.click('.rotor-time button')
+  await page.waitForSelector('.rotor-time [aria-label="继续专注"]')
+  assert.equal((await saved(page)).timer.remaining, 65000)
+  await page.reload()
+  await page.click('.rotor-time button')
+  await page.waitForSelector('.rotor-time [aria-label="暂停专注"]')
+  await page.click('[data-act=return-task]')
+  await page.waitForSelector(`.slip[data-id="${taskId}"] .focus-task:focus`)
+  assert.equal(await page.getAttribute('#panel [data-period][aria-pressed=true]', 'data-period'), 'all')
+  assert.equal(await page.getAttribute('[data-act=filter][aria-pressed=true]', 'data-index'), '0')
+  await page.locator('#panel .focus-task').first().click()
+  assert.match(await page.innerText('#editor'), /01:05/)
+  await page.keyboard.press('Escape')
+  assert.equal((await saved(page)).timer.taskId, taskId)
+  await view(page, 'focus')
+  const other = await page.context().newPage()
+  await other.clock.setFixedTime(new Date(timer.until - 1000))
+  await other.goto(page.url())
+  await other.waitForSelector('#world[data-ready]')
+  await page.clock.setFixedTime(new Date(timer.until + 1))
+  await Promise.all([page, other].map(p => p.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))))
+  await page.waitForSelector('.session')
+  await other.waitForSelector('.session')
+  await other.close()
+  assert.deepEqual((await saved(page)).sessions, [{ date: '2027-01-01', minutes: 25, until: timer.until, taskId }])
+  await page.click('#panel [data-kind=notes][data-act=add]')
+  await page.fill('textarea', '专注结束后的记录')
+  await page.click(save)
+  await page.click('[data-act=return-task]')
+  await page.waitForSelector(`.slip[data-id="${taskId}"] .focus-task:focus`)
+  await page.reload()
+  await page.waitForSelector('body[data-view=tasks]')
+  const data = await saved(page)
+  assert.equal(data.sessions.length, 1)
+  assert.equal(data.tasks.find(t => t.id === taskId).done, false)
+  assert.equal(data.notes[0].text, '专注结束后的记录')
+}
+
+async function archiveFailure(page) {
+  await page.click('#timer [data-act=play]')
+  const before = await saved(page)
+  await page.evaluate(() => {
+    const write = IDBObjectStore.prototype.put
+    window.allowWrites = () => { IDBObjectStore.prototype.put = write }
+    IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError') }
+  })
+  await page.clock.setFixedTime(new Date(before.timer.until + 1))
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  assert.deepEqual(await saved(page), before)
+  assert.match(await page.innerText('#timer [data-act=play]'), /重试归档/, 'no persistent retry on the workspace')
+  await view(page, 'focus')
+  await page.waitForSelector('#world[data-ready]')
+  assert.equal(await page.getAttribute('.rotor-time button', 'aria-label'), '重试归档')
+  await page.click('#panel [data-act=minutes]')
+  assert.ok(await page.locator('#editor').isHidden(), 'duration change could overwrite an unarchived timer')
+  await page.evaluate(() => window.allowWrites())
+  await page.click('.rotor-time button')
+  await page.waitForSelector('.session')
+  assert.deepEqual((await saved(page)).sessions, [{ date: '2027-01-01', minutes: 25, until: before.timer.until }])
+  await page.reload()
+  await page.waitForSelector('.session')
+  assert.equal((await saved(page)).sessions.length, 1)
+}
+
+async function notes(page) {
+  const seeded = await stored(page)
+  seeded.notes = Array.from({ length: 145 }, (_, i) => ({
+    id: `n-${i}`, date: seeded.tasks[0].date, text: `串口\n${i}\n${i < 31 ? '第一批' : ''}${'实验数据'.repeat(160)}`
+  }))
+  await replaceStored(page, seeded)
+  await page.reload()
+  await view(page, 'notes')
+  await page.waitForSelector('#world[data-ready]')
+  const search = page.locator('.search input')
+  const count = () => page.locator('.slip').count()
+  await search.evaluate(el => {
+    el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    el.value = 'chuan'
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+  })
+  assert.equal(await count(), 145, 'IME composition rearranged records')
+  await search.evaluate(el => {
+    el.value = '串口'
+    el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+  })
+  await search.fill('不存在')
+  assert.equal(await count(), 0)
+  await search.fill('第一批')
+  assert.equal(await count(), 31)
+  await search.fill('144')
+  assert.equal(await count(), 1)
+  await search.fill('串口')
+  const button = page.locator('.slip[data-id=n-144] > [data-act=extract]')
+  await button.focus()
+  await button.press('Enter')
+  await page.waitForSelector('#world[data-card=open]')
+  await page.waitForSelector('#cassette :focus')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForSelector('#cassette [data-id=n-0]')
+  assert.match((await page.textContent('.paper-text')).replace(/\s+/g, ' '), /串口 0 /)
+  await page.click('#cassette [data-act=edit]')
+  await page.fill('textarea', '串口\n修改过的正文')
+  await page.click(save)
+  await page.waitForFunction(text => document.querySelector('.paper-text')?.textContent.includes(text),
+    '串口\n修改过的正文')
+  assert.match(await page.innerText('.paper-text'), /修改过的正文/)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.slip[data-id=n-0] > [data-act=extract]:focus')
+  await page.locator('.slip[data-id=n-0] .note-row').click()
+  await page.fill('textarea', '不再匹配')
+  await page.click(save)
+  assert.equal(await search.inputValue(), '串口')
+  assert.equal(await count(), 144)
+  await page.click('#toast button')
+  assert.equal(await search.inputValue(), '')
+  assert.ok(await page.locator('.slip[data-id=n-0] .note-row:focus').count())
+  assert.equal((await saved(page)).notes[0].text, '不再匹配')
+}
+
+export async function journey(browser, url) {
+  const errors = []
+  for (const check of [tasks, taskFeedback, manualScroll, archiveFailure, notes]) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 },
+      reducedMotion: check === taskFeedback ? 'no-preference' : 'reduce' })
+    context.setDefaultTimeout(6000)
+    context.on('weberror', event => errors.push(event.error()))
+    const page = await context.newPage()
+    try {
+      await page.clock.setFixedTime(new Date('2026-12-31T23:50:00'))
+      await page.goto(url)
+      await page.waitForSelector('body[data-view=home]')
+      await check(page)
+    } catch (error) {
+      errors.push(error)
+    } finally {
+      await context.close()
+    }
+  }
+  if (errors.length) throw new AggregateError(errors, 'Task and archive journeys')
+}
