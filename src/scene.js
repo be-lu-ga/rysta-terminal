@@ -345,6 +345,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       canvas.dataset.resources = JSON.stringify(renderer.info.memory)
       canvas.dataset.ready = 'true'
     }
+    const idle = String(!animate)
+    if (canvas.dataset.idle !== idle) canvas.dataset.idle = idle
     if (animate) request()
   }
   new ResizeObserver(() => {

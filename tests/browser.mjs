@@ -132,11 +132,11 @@ async function checkRetreat(page, action) {
   await action()
   await page.waitForSelector('#world:is(.reading,.magnified)')
   const motion = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.slip')]
-    return rows.flatMap(row => {
-      const slide = row.getAnimations().find(a => a.transitionProperty === 'transform')
-      return slide ? [{ delay: slide.effect.getTiming().delay, source: row.classList.contains('active') }] : []
-    })
+    const rows = [...document.querySelectorAll('#panel .slip')]
+    return rows.map(row => ({
+      delay: parseFloat(getComputedStyle(row).transitionDelay.split(',')[0]),
+      source: row.classList.contains('active')
+    }))
   })
   assert.ok(new Set(motion.map(m => m.delay)).size > 1, 'side lists vanished without a staggered retreat')
   if (await page.locator('#world.reading').count()) {
