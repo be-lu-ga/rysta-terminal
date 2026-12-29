@@ -40,7 +40,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
 
   let spin = false, spread = false, index = -1, island, reduce = false, field, active = false
   let rotation = -.18, tilt = .45, zoom = 1, targetZoom = 1, open = 0, running = false
-  let width, height, overviewWidth, gutter, time = 0, ribbonTime = 0, last = 0, requested = false
+  let width, height, overviewWidth, overviewHeight, gutter, time = 0, ribbonTime = 0, last = 0, requested = false
   let intro = 0, completedAt = -Infinity
   const root = document.documentElement
   const startup = document.querySelector('#startup')
@@ -128,6 +128,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const ratio = Math.min(window.devicePixelRatio || 1, 1.75)
     const w = canvas.clientWidth, h = canvas.clientHeight
     overviewWidth = stage.clientWidth
+    if (!canvas.dataset.reader) overviewHeight = h
     gutter = (overviewWidth - w) / 2 - canvas.offsetLeft
     if (w === width && h === height && ratio === renderer.getPixelRatio()) return
     width = w
@@ -137,14 +138,96 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   function staggerRails() {
     if (reduce || innerWidth <= 900) return
     const { top, bottom } = canvas.getBoundingClientRect()
+    const source = document.querySelector('#panel .slip.active')?.getBoundingClientRect()
+    const origin = source ? source.top + source.height / 2 : (top + bottom) / 2
     const rows = []
     for (const row of document.querySelectorAll('#panel .slip')) {
       const box = row.getBoundingClientRect()
       if (box.bottom < 0 || box.top >= innerHeight) continue
-      const distance = Math.abs(box.top + box.bottom - top - bottom) / (bottom - top)
-      rows.push([row, Math.round(Math.min(1, distance) * 90)])
+      const offset = clamp((box.top + box.height / 2 - origin) / (bottom - top), -1, 1)
+      const across = source && Math.abs(source.left - box.left) > innerWidth / 2
+      const delay = source ? 72 * Math.abs(offset) + (across ? 32 : 0) : 90 * Math.min(1, Math.abs(offset) * 2)
+      rows.push([row, Math.round(delay), Math.round(offset * 22)])
     }
-    for (const [row, delay] of rows) row.style.setProperty('--yield-delay', `${delay}ms`)
+    for (const [row, delay, dy] of rows) {
+      row.style.setProperty('--yield-delay', `${delay}ms`)
+      row.style.setProperty('--yield-y', `${dy}px`)
+    }
+  }
+  const panel = document.querySelector('#panel')
+  let transfer
+  function clearTransfer() {
+    if (!transfer) return
+    transfer.row.classList.remove('transferring')
+    transfer.cover.remove()
+    transfer = null
+  }
+  function startTransfer(row, rect, box) {
+    // The original row stays in its scrollport. Its inert face can cross either clipping edge.
+    const cover = row.cloneNode(true)
+    cover.className = 'transfer-face'
+    cover.inert = true
+    cover.removeAttribute('data-row')
+    cover.removeAttribute('data-id')
+    for (const button of cover.querySelectorAll('[data-act]')) button.removeAttribute('data-act')
+    const { width, height } = rect
+    Object.assign(cover.style, { left: `${rect.left + width / 2}px`, top: `${rect.top + height / 2}px`,
+      width: `${width}px`, height: `${height}px` })
+    const center = box.top + box.height / 2
+    transfer = { row, cover, width, height, center, x: rect.left + width / 2 - innerWidth / 2,
+      y: rect.top + height / 2 - center }
+    row.classList.add('transferring')
+    document.body.append(cover)
+  }
+  window.addEventListener('resize', clearTransfer)
+  let docking = []
+  function stopDocking() {
+    for (const motion of docking) motion.cancel()
+    docking = []
+  }
+  window.addEventListener('resize', stopDocking)
+  function dockControls(wide, reading = false) {
+    const bar = panel.querySelector('.panel-controls')
+    const parts = reduce || innerWidth <= 900 ? [] : [...bar.children].filter(el => !el.hidden)
+    const before = parts.map(el => el.getBoundingClientRect())
+    const reversing = docking.some(a => a.playState === 'running')
+    stopDocking()
+    if (wide) {
+      panel.style.setProperty('--controls-height', `${bar.offsetHeight}px`)
+      staggerRails()
+    }
+    return () => {
+      if (!parts.length) return
+      const after = parts.map(el => el.getBoundingClientRect())
+      const top = wide ? after : before, side = wide ? before : after
+      // A long list can put the whole bar far above the viewport. Tuck it behind the header.
+      const hidden = panel.getBoundingClientRect().top - side.at(-1).bottom
+      if (hidden > 0) for (const box of side) box.y += hidden
+      const openingReading = wide && reading && !reversing
+      const timing = {
+        duration: reversing ? 360 : openingReading ? 500 : !wide && reading ? 480 : 600,
+        delay: openingReading ? 350 : 0,
+        fill: 'backwards',
+        easing: 'cubic-bezier(.35,0,.28,1)'
+      }
+      // Keep the scrollport in place while the live controls travel outside its clip.
+      const height = `${bar.getBoundingClientRect().height}px`
+      docking.push(bar.animate({ height: [height, height] }, timing))
+      const frame = ({ x, y, width, height }) => ({
+        position: 'fixed', left: '0px', top: '0px', width: `${width}px`, height: `${height}px`,
+        transform: `translate(${x}px, ${y}px)`
+      })
+      const offset = Math.min(64, innerWidth - top.at(-1).right - 4)
+      parts.forEach((el, i) => {
+        const frames = [frame(before[i]), frame(after[i])]
+        // Spread the columns before raising the lower rows so labels never cross.
+        if (!reversing) frames.splice(1, 0, {
+          ...frame(top[i]), offset: wide ? .68 : .32,
+          transform: `translate(${top[i].x + offset}px, ${top[i].y + side[i].y - side[0].y + 6}px)`
+        })
+        docking.push(el.animate(frames, timing))
+      })
+    }
   }
   function render(now) {
     requested = false
@@ -166,28 +249,38 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const reading = ribbon.advancePickup(elapsed, reduce)
     // A hover preview keeps its trigger. A pinned sheet owns the gutters until the fin docks.
     const pinned = !preview && reading.slot >= 0
-    reveal.target = Number(lens.target > 1 || (pinned && !sheet.hidden))
+    const reader = !pinned || innerWidth > 900 ? '' : innerWidth >= 568 && innerHeight < 540 ? 'side' : 'below'
+    reveal.target = Number((innerWidth > 900 && lens.target > 1) || (pinned && !sheet.hidden && !sheet.classList.contains('returning')))
     const progress = reduce ? reveal.snap() : reveal.step(elapsed)
     const magnified = lens.target > 1 || (canvas.classList.contains('magnified') && progress > .015)
     const readingWide = pinned && !magnified
-    if (canvas.classList.contains('magnified') !== magnified || canvas.classList.contains('reading') !== readingWide) {
-      if (!canvas.matches('.magnified, .reading')) {
-        const panel = document.querySelector('#panel')
-        panel.style.setProperty('--controls-height', `${panel.querySelector('.panel-controls').offsetHeight}px`)
-        staggerRails()
+    let moveControls
+    if (canvas.classList.contains('magnified') !== magnified || canvas.classList.contains('reading') !== readingWide ||
+      (canvas.dataset.reader || '') !== reader) {
+      const wide = magnified || readingWide
+      if (wide !== canvas.matches('.magnified, .reading')) {
+        moveControls = dockControls(wide, readingWide || canvas.classList.contains('reading'))
       }
       canvas.classList.toggle('magnified', magnified)
       canvas.classList.toggle('reading', readingWide)
+      if (reader) canvas.dataset.reader = reader
+      else delete canvas.dataset.reader
       resize()
+      if (reader) canvas.scrollIntoView({ block: 'nearest' })
     }
     const aspect = overviewWidth / height
-    const pose = home ? stationFrame(aspect, elapsed, follow) : frameRibbon(aspect, weights)
+    // Fit the model in the exposed region, keeping the card and its tabs in the same projection.
+    const cardX = reader === 'side' ? (width - sheet.offsetWidth) / 2 - 14 : 0
+    const cardY = reader === 'below' ? (height - sheet.offsetHeight) / 2 - 4 : 0
+    const modelWidth = cardX ? width + (2 * cardX - width) * progress : overviewWidth
+    const modelHeight = reader ? overviewHeight + ((2 * cardY || height) - overviewHeight) * progress : height
+    const pose = home ? stationFrame(aspect, elapsed, follow) : frameRibbon(modelWidth / modelHeight, weights)
     const dial = view === 'focus' && weights.turbine > .975 && intro > .8
     if (canvas.dataset.dial !== String(dial)) canvas.dataset.dial = String(dial)
     // Reclaim the gutters without applying a second zoom when the canvas widens.
     const { span, center } = pose
-    const half = span / 2 * width / overviewWidth
-    Object.assign(camera, { left: -half, right: half, top: span / 2 / aspect, bottom: -span / 2 / aspect })
+    const half = span / 2 * width / modelWidth
+    Object.assign(camera, { left: -half, right: half, top: half * height / width, bottom: -half * height / width })
     camera.position.set(0, center + 16 * Math.sin(pose.tilt), 16 * Math.cos(pose.tilt))
     camera.lookAt(0, center, 0)
     camera.updateProjectionMatrix()
@@ -199,14 +292,31 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       if (!reduce) ribbonTime += elapsed
       const finishAge = (now - completedAt) / 1000
       const focus = { ...focusProgress, finished: finishAge < 2.4, finishAge }
-      const shift = gutter * (1 - progress)
+      // In the single-column layout, finish centering only after the task has left the ring.
+      const pan = view === 'tasks' && readingWide ? .2 * reading.prepare + .8 * reading.face : progress
+      const shift = gutter * (1 - pan)
       const approach = preview ? 0 : readingWide && width > overviewWidth ? progress : 1
+      const pressed = !press?.survey && press?.plate?.row >= 0 ? press.plate.slot : -1
       const { phase, moving, settled, card, probe } = ribbon.update({ time: ribbonTime, dt: elapsed, reduce,
-        width, height, night, focus, intro, weights, shift, reading, approach })
+        width, height, night, focus, intro, weights, shift, reading, approach, pressed, pinned, transfer,
+        reader: reader && { cardX, cardY, modelWidth, modelHeight } })
+      if (transfer) {
+        const { cover, x, y, center, width: w, height: h } = transfer
+        const t = reading.face
+        cover.hidden = reading.print === 1
+        if (!cover.hidden) Object.assign(cover.style, {
+          left: `${innerWidth / 2 + x * (1 - t)}px`, top: `${center + y * (1 - t)}px`,
+          width: `${w + (sheet.offsetWidth - w) * t}px`, height: `${h + (sheet.offsetHeight - h) * t}px`,
+          opacity: 1 - reading.print
+        })
+        if (card === 'closed') clearTransfer()
+      }
+      if (reading.print > 0 && reading.print < 1) sheet.style.setProperty('--print', reading.print)
       const fold = settled ? 'done' : 'moving'
       if (canvas.dataset.fold !== fold) canvas.dataset.fold = fold
       if (canvas.dataset.card !== card) canvas.dataset.card = card
-      if (card === 'open' || card === 'closed') readyToRead(card)
+      if (card !== 'moving' || !reading.print) readyToRead(card)
+      moveControls?.()
       const scale = lens.scale.toFixed(2)
       if (canvas.dataset.zoom !== scale) {
         canvas.dataset.zoom = scale
@@ -241,6 +351,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     resize()
     request()
   }).observe(canvas)
+  window.addEventListener('resize', request)
   document.addEventListener('visibilitychange', () => document.hidden ? cancelGesture() : request())
   window.addEventListener('blur', cancelGesture)
   canvas.addEventListener('webglcontextlost', cancelGesture)
@@ -249,11 +360,22 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const r = canvas.getBoundingClientRect()
     return [(x - r.x) / r.width * 2 - 1, 1 - (y - r.y) / r.height * 2]
   }
+  let pickX = 0, pickY = 0
   function hit(e) {
     if (view === 'home' || canvas.dataset.fold !== 'done' || canvas.dataset.intro !== 'done' || !canvas.dataset.ready) return null
+    if (e.type === 'pointermove' && canvas.dataset.card === 'moving') return null
     const [x, y] = position(e.clientX, e.clientY)
-    const over = ribbon.hit(x, y, e.pointerType === 'mouse' && e.type === 'pointerdown')
-    if (e.type === 'pointermove' && view !== 'focus') ribbon.hover(over?.row ?? -1, over?.slot, x, y)
+    // A rising plate can expose a different record under a nearly stationary pointer.
+    const steady = canvas.dataset.card === 'open' && Math.hypot(e.clientX - pickX, e.clientY - pickY) < 4
+    const over = ribbon.hit(x, y, e.pointerType === 'mouse' && (e.type === 'pointerdown' || steady))
+    if (e.type === 'pointermove') {
+      if (!steady) {
+        pickX = e.clientX
+        pickY = e.clientY
+      }
+      if (view === 'focus') ribbon.hover(-1, -1, x, y)
+      else ribbon.hover(over?.row ?? -1, over?.slot, x, y)
+    }
     return over
   }
   function canZoom() {
@@ -281,12 +403,11 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   function hoverRotor(slot) {
     if (view !== 'focus' || canvas.dataset.hoverSlot === String(slot)) return
     canvas.dataset.hoverSlot = String(slot)
-    const minutes = ribbon.hoverRotor(slot)
+    const { hour, minutes } = ribbon.hoverRotor(slot)
     const label = document.querySelector('#figure-preview')
     document.querySelector('#figure-stat').hidden = slot >= 0
     label.hidden = slot < 0
     if (slot >= 0) {
-      const hour = Math.floor(slot / 6)
       const time = h => `${String(h).padStart(2, '0')}:00`
       label.textContent = `${time(hour)} 至 ${time(hour + 1)} · ${minutes} 分钟`
     }
@@ -312,6 +433,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     touches.set(e.pointerId, e)
     // Snapshot before the panel loses focus and clears the hover.
     press = touches.size === 1 && !skipped && view !== 'focus' ? { start: e, plate: hit(e) } : null
+    request()
     clearTimeout(longPress)
     if (press && canZoom()) longPress = setTimeout(() => {
       if (press?.start !== e || !canZoom()) return
@@ -356,7 +478,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         zoomBy(1, 0, 0, (e.clientX - old.clientX) * 2 / width, (old.clientY - e.clientY) * 2 / height, true)
       } else if (!reduce) {
         onHover(-1)
-        ribbon.hover(-1, -1, (old.clientX - e.clientX) * 4 / width, (e.clientY - old.clientY) * 4 / height)
+        ribbon.hover(-1)
+        lens.aim((old.clientX - e.clientX) * 4 / width, (e.clientY - old.clientY) * 4 / height)
       }
       return
     }
@@ -467,6 +590,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       setTimeout(request, 2450)
     },
     setRows(rows, filter, transition, activity) {
+      clearTransfer()
+      stopDocking()
       press = null
       hoverRotor(-1)
       ribbon.setRows(rows, view, filter, transition, activity)
@@ -477,20 +602,40 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         ? null : ribbon.anchor)
     },
     select(row, slot, hovering = false) {
-      // A resting sheet stops the render loop. Its idle time is not part of the return trip.
+      // Start the return at the action time, even after a pause in rendering.
       if (canvas.dataset.card === 'open') last = performance.now()
       if (row >= 0) {
         skipIntro()
         preview = hovering
       }
       if (row >= 0 && stage.classList.contains('inspecting')) this.loupe()
-      ribbon.select(row, slot)
+      let source
+      const activeRow = panel.querySelector('.slip.active')
+      if (row >= 0 && activeRow !== transfer?.row) clearTransfer()
+      if (row >= 0 && activeRow && innerWidth > 900 && !canvas.classList.contains('magnified')) {
+        const slip = activeRow.getBoundingClientRect()
+        const box = canvas.getBoundingClientRect()
+        if (box.height && !reduce && !hovering && !transfer && canvas.dataset.fold === 'done' && !canvas.classList.contains('reading') &&
+          canvas.dataset.card !== 'open') startTransfer(activeRow, slip, box)
+        if (view === 'tasks' && box.height) {
+          const unit = 2 * camera.top / box.height
+          source = {
+            side: slip.left + slip.width / 2 < innerWidth / 2 ? -1 : 1,
+            edge: overviewWidth * unit / 2,
+            y: (box.top + box.height / 2 - slip.top - slip.height / 2) * unit,
+            single: stage.offsetLeft === 0
+          }
+        }
+      }
+      ribbon.select(row, slot, source)
       request()
     },
     hover(row) { ribbon.hover(row); request() },
     pull(value) { ribbon.pull(value); request() },
     setView(next) {
       if (view !== next) {
+        clearTransfer()
+        stopDocking()
         hoverRotor(-1)
         lastProbe = -1
         clearTimeout(longPress)
@@ -518,7 +663,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         controls.querySelector('[data-act=zoom-out]').disabled = true
         canvas.classList.remove('pickable')
         if (canvas.matches('.magnified, .reading')) {
-          canvas.classList.remove('magnified', 'reading')
+        canvas.classList.remove('magnified', 'reading')
+        delete canvas.dataset.reader
           resize()
         }
       }

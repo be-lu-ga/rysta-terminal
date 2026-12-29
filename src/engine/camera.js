@@ -12,18 +12,23 @@ export function frameStation({ tilt, zoom, open, aspect, field }) {
 export function frameRibbon(aspect, { turbine, helix, archive }) {
   const fit = (width, height) => Math.max(width, height * aspect)
   const loop = 1 - turbine - helix - archive
-  const span = fit(10.15, 4.45) * loop
-    + fit(7.9, 7.9) * turbine + fit(10.55, 5.3) * helix + fit(11.1, 7.9) * archive
+  const span = fit(10.6, 4.45) * loop
+    + fit(8, 8) * turbine + fit(11, 5.3) * helix + fit(11.75, 8.15) * archive
   // Smooth clearance for rotating fins, including interrupted transitions.
   const turning = 1 - (loop ** 2 + turbine ** 2 + helix ** 2 + archive ** 2)
-  return { tilt: 0, span: span * (1 + .08 * turning), center: 0 }
+  // Blades reach the wider tracks before shrinking; the reverse needs room above the dial.
+  const clearance = turbine * (1 - turbine) * fit(8, 3)
+  return { tilt: 0, span: span * (1 + .08 * turning) + clearance, center: 0 }
 }
+
+export const pickupZoom = view => view === 'notes' ? 1.34 : 1.56
 
 // The ribbon lives in camera space. Apply the inverse viewpoint before the
 // pickup pose, so raycasts, projected leaders and the reading plane agree.
 export function createLens(camera) {
   const x = new Spring(0, 1.85, .92), y = new Spring(0, 1.85, .92)
   const attention = new Spring(0, 2.15, .96)
+  const leadX = new Spring(0, 2.8, .9), leadY = new Spring(0, 2.8, .9)
   const scale = new Spring(1, 3.5, 1), panX = new Spring(0, 3.5, 1), panY = new Spring(0, 3.5, 1)
   const angles = new Euler(), turn = new Quaternion(), offset = new Vector3()
   let zoom = 1, view
@@ -36,7 +41,7 @@ export function createLens(camera) {
     const dx = panX.target * ratio + (toU - u * ratio) * camera.right
     const dy = panY.target * ratio + (toV - v * ratio) * camera.top
     const extra = next - 1
-    panX.target = limit(dx, -4.4 * extra, 4.4 * extra)
+    panX.target = limit(dx, -4.75 * extra, 4.75 * extra)
     const axis = view === 'expenses' ? panX.target * Math.tan(.297) : 0
     const half = (view === 'notes' ? 2.7 : 1.6) * extra
     panY.target = limit(dy, axis - half, axis + half)
@@ -51,6 +56,8 @@ export function createLens(camera) {
     x.snap(0)
     y.snap(0)
     attention.snap(0)
+    leadX.snap(0)
+    leadY.snap(0)
     scale.snap(1)
     panX.snap(0)
     panY.snap(0)
@@ -59,6 +66,11 @@ export function createLens(camera) {
     x.target = limit(u, -1, 1)
     y.target = limit(v, -1, 1)
     attention.target = Number(active)
+  }
+  // Carry the gaze across the handoff even as the old sheet's zoom reaches zero.
+  function lead(u = 0, v = 0) {
+    leadX.target = limit(u, -1, 1)
+    leadY.target = limit(v, -1, 1)
   }
   function update(nextView, dt, reduce, prepare, face, pull) {
     view = nextView
@@ -70,15 +82,18 @@ export function createLens(camera) {
     const power = step(scale), dx = step(panX), dy = step(panY)
     const follow = reduce ? 0 : Math.max(prepare, 1 - (power - 1) * 5, 0)
     const u = x.step(dt) * follow, v = y.step(dt) * follow, hot = attention.step(dt) * follow
-    if (!u && !v && !hot && !prepare && power === 1 && !dx && !dy) return false
+    const lookX = reduce ? leadX.snap(0) : leadX.step(dt)
+    const lookY = reduce ? leadY.snap(0) : leadY.step(dt)
+    if (!u && !v && !hot && !lookX && !lookY && !prepare && power === 1 && !dx && !dy) return false
     const stack = view === 'notes'
     const push = hot * (1 - prepare)
     const yaw = stack ? .062 : .19
-    turn.setFromEuler(angles.set(v * yaw * .72 + face * .13, -u * yaw + pull * .17, -.032 * u * (1 - face)))
-    const close = stack ? 1.34 : 1.56
+    turn.setFromEuler(angles.set(v * yaw * .72 + face * .13 + lookY * .1,
+      -u * yaw + pull * .17 - lookX * .14, -.032 * u * (1 - face)))
+    const close = pickupZoom(view)
     zoom = power + (stack ? .012 : .035) * push + (close - power) * prepare - face * .12
-    offset.set(dx * (1 - prepare) - u * (.07 + .15 * push + .83 * prepare),
-      dy * (1 - prepare) - v * (.12 + .49 * prepare) - face * .36, 0)
+    offset.set(dx * (1 - prepare) - u * (.07 + .15 * push + .83 * prepare) - lookX * 1.05,
+      dy * (1 - prepare) - v * (.12 + .49 * prepare) - face * .36 - lookY * .85, 0)
     return true
   }
   function apply(fin) {
@@ -87,7 +102,7 @@ export function createLens(camera) {
     fin.scale.multiplyScalar(zoom)
   }
   return {
-    aim, reset, update, apply, zoomBy,
+    aim, lead, reset, update, apply, zoomBy,
     get scale() { return scale.value },
     get target() { return scale.target },
     get moving() { return scale.moving || panX.moving || panY.moving }

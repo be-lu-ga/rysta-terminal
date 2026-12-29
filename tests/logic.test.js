@@ -1,13 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { OrthographicCamera } from 'three'
+import { Matrix4, Object3D, OrthographicCamera, Vector3 } from 'three'
 import { frameStation, frameRibbon } from '../src/engine/camera.js'
 import { createFold, createRibbon, FOLD_DURATION, formFor, recordAt, slotAt } from '../src/engine/ribbon.js'
+import { brushedMetal } from '../src/engine/surface.js'
 import { createDrive, createSignals } from '../src/engine/motion.js'
 import { demoData } from '../src/demo.js'
 import { cardRows, cents, classifyCapture, day, finishTimer, fresh, interpret, newTimer, pending, periodRange, periodRows, reviewSummary, shiftPeriod, sum, timeLeft, todayTasks, validate } from '../src/data.js'
 
 const date = '2026-12-31'
+const fins = 240
+const halfFins = fins / 2
+const quarterFins = fins / 4
+const links = fins / 3
+const blades = fins / 24
 test('local calendar periods start on Monday, span years and clamp month ends', () => {
   const bounds = (unit, anchor) => {
     const { start, end } = periodRange(unit, anchor)
@@ -371,7 +377,7 @@ for (const view of ['expenses', 'notes']) {
         continue
       }
       let previous
-      for (let i = 0; i < 144; i++) {
+      for (let i = 0; i < fins; i++) {
         const j = i * 16
         const offset = moving.poses[j + 13] - steady.poses[j + 13]
         peak = Math.max(peak, offset)
@@ -388,9 +394,31 @@ for (const view of ['expenses', 'notes']) {
   })
 }
 
+test('archive has receding diagonal lanes and each visible spine picks its own record', () => {
+  const camera = new OrthographicCamera()
+  const r = createRibbon(camera, {})
+  r.setRows(Array.from({ length: fins }, (_, id) => ({ id, kind: 'notes', text: '记录' })), 'notes', '')
+  const weights = r.advance('archive', 0, true)
+  const half = frameRibbon(777 / 560, weights).span / 2
+  Object.assign(camera, { left: -half, right: half, top: half * 560 / 777, bottom: -half * 560 / 777 })
+  camera.updateProjectionMatrix()
+  r.update({ time: 0, dt: 0, reduce: true, width: 777, height: 560, night: false, focus: {}, intro: 1, weights })
+  camera.updateMatrixWorld()
+  const [x, y] = r.anchor(0)
+  const [across, down] = r.anchor(1)
+  const [back, up] = r.anchor(fins - 6)
+  assert.ok(across > x && down > y && back - x > .3 && y - up > .2, 'archive rows read as a flat grid')
+  assert.ok(Math.abs(x + r.anchor(fins - 1)[0] - 1) < .001, 'first and last rows are off centre')
+  for (let i = 0; i < fins; i++) {
+    const [u, v] = r.anchor(i)
+    assert.ok(u > 0 && u < 1 && v > 0 && v < 1, `offscreen spine at ${i}`)
+    assert.deepEqual(r.hit(u * 2 - 1, 1 - v * 2), { slot: i, row: i }, `wrong spine at ${i}`)
+  }
+})
+
 test('archive leaves daylight between consecutive sheets even with records', () => {
   const r = createRibbon(new OrthographicCamera(), {})
-  r.setRows([{ kind: 'notes', id: 'a' }], 'notes', '')
+  r.setRows([{ kind: 'notes', id: 'a', text: '长'.repeat(4000) }], 'notes', '')
   const weights = r.advance('archive', 0, true)
   for (let t = 0; t < 12; t += .5) {
     r.update({ time: t, dt: .5, reduce: false, width: 770, height: 700, night: false, focus: {}, intro: 1, weights })
@@ -407,10 +435,10 @@ test('archive leaves daylight between consecutive sheets even with records', () 
 
 test('period travel is continuous across ring crossings and rotor sectors', () => {
   for (const view of ['tasks', 'focus']) {
-    const signals = createSignals(144)
+    const signals = createSignals(fins)
     signals.sync([], view, 'week', recordAt, { unit: 'week', direction: 1 })
     for (let frame = 0; frame < 45; frame++) {
-      const angles = Array.from({ length: 144 }, (_, i) => signals.advance(i, 1 / 60, false, false, false).turn)
+      const angles = Array.from({ length: fins }, (_, i) => signals.advance(i, 1 / 60, false, false, false).turn)
       angles.forEach((angle, i) => {
         assert.ok(Math.abs(angle - angles.at(i - 1)) < .27, `${view} breaks before slot ${i}`)
       })
@@ -419,8 +447,10 @@ test('period travel is continuous across ring crossings and rotor sectors', () =
 })
 
 for (const [view, near, far] of [
-  ['tasks', [0, 72], [36, 108]], ['focus', [0, 48, 96], [24, 72, 120]],
-  ['expenses', [141, 142, 143], [0, 1, 2]], ['notes', [0, 1, 5], [138, 142, 143]]
+  ['tasks', [0, halfFins], [quarterFins, quarterFins * 3]],
+  ['focus', [0, fins / 3, fins * 2 / 3], [fins / 6, halfFins, fins * 5 / 6]],
+  ['expenses', [fins - 3, fins - 2, fins - 1], [0, 1, 2]],
+  ['notes', [0, 1, 5], [fins - 6, fins - 2, fins - 1]]
 ]) {
   test(`period motion follows ${view} geometry, reverses in place and settles`, () => {
     const r = createRibbon(new OrthographicCamera(), {})
@@ -457,7 +487,7 @@ for (const [view, near, far] of [
 }
 
 test('rapid calendar steps do not amplify the plate turn', () => {
-  const signals = createSignals(144)
+  const signals = createSignals(fins)
   for (let i = 0; i < 20; i++) {
     signals.sync([], 'tasks', i, recordAt, { unit: 'month', direction: 1 })
     const { turn } = signals.advance(0, .05, false, false, false)
@@ -467,9 +497,9 @@ test('rapid calendar steps do not amplify the plate turn', () => {
 
 test('each ledger reflection and archive lift passes once, then stays at rest', () => {
   for (const view of ['expenses', 'notes']) {
-    const signals = createSignals(144)
+    const signals = createSignals(fins)
     signals.sync([], view, 'month', recordAt, { unit: 'month', direction: 1 })
-    const last = new Float32Array(144)
+    const last = new Float32Array(fins)
     const falling = new Set()
     for (let frame = 0; frame < 54; frame++) {
       for (let i = 0; i < last.length; i++) {
@@ -504,10 +534,10 @@ test('ledger reflection crosses both strands in projection despite depth sorting
 })
 
 test('ledger rungs share one bill until individual plates are needed', () => {
-  for (let size = 1; size <= 144; size++) {
+  for (let size = 1; size <= fins; size++) {
     const row = i => recordAt(i, size, 'expenses')
-    if (size <= 48) {
-      for (let i = 0; i < 144; i += 3) {
+    if (size <= links) {
+      for (let i = 0; i < fins; i += 3) {
         assert.equal(row(i), row(i + 1))
         assert.equal(row(i), row(i + 2))
       }
@@ -515,8 +545,24 @@ test('ledger rungs share one bill until individual plates are needed', () => {
     for (let i = 0; i < size; i++) assert.equal(row(slotAt(i, size)), i)
   }
 })
+test(`the monthly budget covers all ${links} links along a three-turn helix`, () => {
+  const r = createRibbon(new OrthographicCamera(), {})
+  const weights = r.advance('helix', 0, true)
+  const draw = usage => {
+    r.setRows([], 'expenses', '', null, { usage })
+    r.update({ time: 0, dt: 0, reduce: true, width: 770, height: 700, focus: {}, intro: 1, weights })
+    return r.root.children[0].instanceColor.array.slice()
+  }
+  const base = draw(0)
+  for (const [usage, expected] of [[.5, links / 2], [1, links], [1.1, links]]) {
+    const colors = draw(usage)
+    assert.equal(colors.filter((value, i) => i % 3 === 0 && value !== base[i]).length, expected)
+  }
+  const axis = [12, 13, 14].map(i => r.poses[i] - r.poses[(fins - 3) * 16 + i])
+  assert.ok(Math.abs(Math.hypot(...axis) - 10.2) < .001 && Math.abs(axis[2]) < .001)
+})
 test('a category change at the same price sends a wave along the entire rung', () => {
-  const signals = createSignals(144)
+  const signals = createSignals(fins)
   const bill = { kind: 'expenses', id: 'lunch', weight: 1, cents: 100, accent: 0xff7b00 }
   const sync = () => signals.sync([bill], 'expenses', '2026-12', recordAt)
   sync()
@@ -524,6 +570,58 @@ test('a category change at the same price sends a wave along the entire rung', (
   sync()
   const pulses = [0, 1, 2].map(i => signals.advance(i, .2, false, false, false).pulse)
   assert.ok(pulses[0] > 0 && pulses.every(p => p === pulses[0]))
+})
+test('a nearby fin reaches the reader sooner; a distant fin stays on the track during the approach', () => {
+  const arrival = slot => {
+    const r = createRibbon(new OrthographicCamera(-5.5, 5.5, 5, -5), { style: {}, offsetWidth: 380, offsetHeight: 232 })
+    r.setRows([{ kind: 'tasks' }], 'tasks', '')
+    const weights = r.advance('mobius', 0, true)
+    const draw = () => r.update({ time: 0, dt: .01, reduce: false, width: 770, height: 700, focus: {}, intro: 1, weights })
+    draw()
+    r.select(0, slot)
+    for (let ms = 10; ms <= 1000; ms += 10) {
+      const { card } = draw()
+      if (ms === 230 && slot === quarterFins) {
+        const p = slot * 16
+        assert.ok(r.poses[p + 14] < 3, 'fin left the track before reaching the pickup point')
+      }
+      if (card === 'open') return ms
+    }
+    assert.fail('unreadable after a second')
+  }
+  assert.ok(arrival(quarterFins) - arrival(0) >= 120, 'near and far extractions have the same rhythm')
+})
+test('the task fin stops on the outer bend beside its row before unfolding toward the reader', () => {
+  const camera = new OrthographicCamera(-9, 9, 4.5, -4.5)
+  const r = createRibbon(camera, { style: {}, offsetWidth: 480, offsetHeight: 306 })
+  r.setRows([{ kind: 'tasks' }], 'tasks', '')
+  const weights = r.advance('mobius', 0, true)
+  const draw = (reduce = false) => {
+    const reading = r.advancePickup(.01, reduce)
+    r.update({ time: 0, dt: .01, reduce, width: 1440, height: 720, focus: {}, intro: 1, weights, reading })
+    return reading
+  }
+  const advanceTo = flight => {
+    for (let i = 0; i < 100; i++) if (draw().flight >= flight) return
+    assert.fail('fin never left its slot')
+  }
+  for (const side of [-1, 1]) for (const y of [-1.5, 1.5]) {
+    r.select(-1)
+    draw(true)
+    // A single right-hand column can refer to a fin on the opposite lobe.
+    const slot = side > 0 ? 145 : 101
+    const j = slot * 16
+    r.select(0, slot, { side, y, edge: 5.1 })
+    advanceTo(0)
+    const x = r.poses[j + 12]
+    assert.ok(side * x > 4.5, `picked up at x=${x} instead of the ${side < 0 ? 'left' : 'right'} bend`)
+    assert.ok(Math.abs(r.poses[j + 13] - y) < .35, 'pickup ignored the height of the row')
+    advanceTo(.29)
+    assert.ok(side * r.poses[j + 12] > 4 && r.poses[j + 14] > 3, 'sheet left the bend before it unfolded')
+    draw(true)
+    assert.equal(r.poses[j + 12], 0)
+    assert.equal(r.poses[j + 13], 0)
+  }
 })
 test('extraction shows a lifted sheet in screen space, then docks six actual fins to its edges', () => {
   for (const view of ['tasks', 'expenses', 'notes']) {
@@ -535,9 +633,9 @@ test('extraction shows a lifted sheet in screen space, then docks six actual fin
     const frame = dt => ribbon.update({ time: 0, dt, reduce: false, width: 770, height: 700,
       night: false, focus: {}, intro: 1, weights })
     frame(0)
-    ribbon.select(0, 72)
+    ribbon.select(0, halfFins)
     const m = ribbon.poses
-    const j = 72 * 16
+    const j = halfFins * 16
     let airborne = 0
     for (let i = 0; i < 45; i++) {
       frame(.02)
@@ -553,12 +651,459 @@ test('extraction shows a lifted sheet in screen space, then docks six actual fin
     }
   }
 })
+// Track airborne fragments in launch order, independent of the sorted metal draw.
+const shardPoses = r => r.debris.flatMap(part => part.matrix.elements)
+
+function openReader(view) {
+  const label = { style: {}, offsetWidth: 480, offsetHeight: 306 }
+  const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), label)
+  r.setRows(Array.from({ length: 8 }, (_, id) => ({ kind: view, id })), view, '')
+  const weights = r.advance(formFor(view), 0, true)
+  const draw = (frames = 1, reduce = false) => {
+    for (let i = 0; i < frames; i++) r.update({ time: 0, dt: .02, reduce,
+      width: 1440, height: 800, focus: {}, intro: 1, weights })
+  }
+  draw()
+  r.select(4, halfFins)
+  draw(70)
+  return { r, label, draw }
+}
+
+for (const view of ['tasks', 'expenses', 'notes']) {
+  test(`${view} keeps the break and fragments exposed above or beside a phone reader`, () => {
+    for (const [width, height, modelWidth, modelHeight] of [[320, 400, 320, 112], [844, 304, 394, 304]]) {
+      const side = width !== modelWidth
+      const label = { style: {}, offsetWidth: side ? 422 : 284, offsetHeight: 280 }
+      const camera = new OrthographicCamera()
+      const r = createRibbon(camera, label)
+      r.setRows(Array.from({ length: fins }, (_, id) => ({ kind: view, id })), view, '')
+      const weights = r.advance(formFor(view), 0, true)
+      const unit = frameRibbon(modelWidth / modelHeight, weights).span / modelWidth
+      camera.right = width * unit / 2
+      camera.left = -camera.right
+      camera.top = height * unit / 2
+      const reader = { modelWidth, modelHeight, cardX: side ? modelWidth / 2 : 0, cardY: side ? 0 : modelHeight / 2 }
+      for (const slot of [0, quarterFins, halfFins, quarterFins * 3 - 1, fins - 1]) {
+        r.select(slot, slot)
+        r.update({ time: 0, dt: 0, reduce: true, width, height, focus: {}, intro: 1, weights, reader })
+        const [u, v] = r.project(slot)
+        assert.ok(Math.abs((u - .5) * width - reader.cardX) < .01 && Math.abs((v - .5) * height - reader.cardY) < .01)
+        const visible = r.debris.filter(({ matrix }) => {
+          const x = width / 2 + matrix.elements[12] / unit, y = height / 2 - matrix.elements[13] / unit
+          return x > 0 && x < modelWidth && y > 0 && y < modelHeight
+        })
+        assert.ok(visible.length >= 10, `${slot}: only ${visible.length} fragments clear of the card`)
+      }
+    }
+  })
+  test(`${view} previews a second plate without lifting the reader or losing the pick`, () => {
+    const { r, label, draw } = openReader(view)
+    const idle = openReader(view)
+    const text = label.style.transform
+    const [u, v] = r.project(quarterFins)
+    const x = u * 2 - 1, y = 1 - v * 2
+    r.hover(2, quarterFins, x, y)
+    draw(12)
+    idle.draw(12)
+    const rise = slot => (r.poses[slot * 16 + 13] - idle.r.poses[slot * 16 + 13]) * 80
+    assert.ok(rise(quarterFins) > 5 && rise(quarterFins) > rise(quarterFins + 1), 'missing local lift')
+    assert.ok(r.order.find(p => p.slot === quarterFins).light > .7, 'missing silver highlight')
+    assert.equal(rise(halfFins), 0)
+    assert.equal(label.style.transform, text)
+    assert.deepEqual(r.hit(x, y, true), { slot: quarterFins, row: 2 })
+    r.hover(-1)
+    draw(45)
+    idle.draw(45)
+    assert.deepEqual(r.poses, idle.r.poses)
+    r.hover(2, quarterFins, x, y)
+    draw(1, true)
+    idle.draw(1, true)
+    assert.ok(r.poses.every((v, i) => v === idle.r.poses[i]), 'reduced-motion hover moved the metal')
+    assert.ok(r.order.find(p => p.slot === quarterFins).light > .7)
+  })
+  test(`${view} fragments dodge the mouse locally, coast on leave and settle into the same drift`, () => {
+    const { r, label, draw } = openReader(view)
+    const idle = openReader(view)
+    const text = label.style.transform
+    const [x, y] = r.debris[0].matrix.elements.slice(12)
+    const near = () => r.hover(-1, -1, (x - .32) / 9, y / 5)
+    const delta = (i, k) => r.debris[i].matrix.elements[k] - idle.r.debris[i].matrix.elements[k]
+    near()
+    draw(3)
+    idle.draw(3)
+    const pushed = delta(0, 12)
+    assert.ok(pushed * 80 > 2, 'no repulsion in empty space near a fragment')
+    assert.ok(Math.abs(delta(0, 2)) > .005, 'fragment did not tilt')
+    assert.ok(r.debris.some((_, i) => Math.abs(delta(i, 12)) < pushed * .1), 'whole spray moved together')
+    r.hover(-1)
+    draw()
+    idle.draw()
+    assert.ok(delta(0, 12) > pushed, 'fragment lost momentum on leave')
+    assert.equal(label.style.transform, text)
+    draw(60)
+    idle.draw(60)
+    assert.deepEqual(shardPoses(r), shardPoses(idle.r))
+    near()
+    draw(1, true)
+    idle.draw(1, true)
+    assert.deepEqual(shardPoses(r), shardPoses(idle.r))
+  })
+  test(`${view} camera turns towards the picked fin before handoff and settles on the next sheet`, () => {
+    const { r, draw } = openReader(view)
+    const [u, v] = r.project(24)
+    const dir = new Vector3(2 * u - 1, 1 - 2 * v, 0).normalize()
+    const center = () => {
+      const object = new Object3D()
+      r.lens.apply(object)
+      return object.position
+    }
+    const bend = view === 'tasks' ? { side: 1, y: 1, edge: 5.1 } : undefined
+    r.select(1, 24, bend)
+    let last = center()
+    for (let i = 0; i < 55; i++) {
+      draw()
+      const at = center()
+      if (i === 22) assert.ok(-at.dot(dir) * 80 > 20, 'camera came home instead of following the next pick')
+      assert.ok(at.distanceTo(last) * 80 < 18, `camera jumped at frame ${i}`)
+      last = at
+    }
+    draw(50)
+    assert.ok(center().distanceTo(last) * 80 < 1, 'camera kept panning after print')
+  })
+}
+
+test('pinning a preview seats all six tabs once without moving the text', () => {
+  const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
+  const label = { style: {}, offsetWidth: 380, offsetHeight: 232 }
+  const r = createRibbon(camera, label)
+  r.setRows([{ kind: 'notes', id: 'a' }], 'notes', '')
+  const weights = r.advance('archive', 0, true)
+  const draw = (pinned, reduce = false, dt = .02) => r.update({ time: 0, dt, reduce, pinned,
+    width: 770, height: 700, focus: {}, intro: 1, weights })
+  draw(false, true)
+  r.select(0, halfFins)
+  draw(false, true)
+  for (let i = 0; i < 60; i++) draw(false)
+  const reader = () => r.poses.slice((halfFins - 3) * 16, (halfFins + 4) * 16)
+  const settled = shardPoses(r)
+  const rest = reader()
+  const text = label.style.transform
+  const moved = new Set()
+  let kick = 0
+  for (let i = 0; i < 25; i++) {
+    const state = draw(true)
+    assert.equal(label.style.transform, text)
+    const shards = shardPoses(r)
+    for (let x = 12; x < shards.length; x += 16) kick = Math.max(kick, Math.abs(shards[x] - settled[x]) * 70)
+    for (const slot of [halfFins - 3, halfFins - 2, halfFins - 1, halfFins + 1, halfFins + 2, halfFins + 3]) {
+      const x = slot * 16 + 12
+      if (Math.abs(r.poses[x] - rest[x - (halfFins - 3) * 16]) * 70 > 2) {
+        assert.ok(state.moving)
+        moved.add(slot)
+      }
+    }
+  }
+  assert.equal(moved.size, 6, 'pinning a preview left the metal tabs motionless')
+  assert.ok(kick > 2, 'pinning a preview left the fragments motionless')
+  r.select(0)
+  assert.equal(draw(true).moving, true)
+  assert.deepEqual(reader(), rest)
+  draw(false)
+  assert.equal(draw(true, true).moving, false)
+  assert.deepEqual(reader(), rest)
+  draw(false)
+  for (let i = 0; i < 7; i++) draw(true)
+  const caught = shardPoses(r)
+  r.select(-1)
+  draw(true, false, 0)
+  assert.deepEqual(shardPoses(r), caught, 'closing mid-catch snapped the fragments back')
+})
+for (const view of ['tasks', 'expenses', 'notes']) {
+  test(`${view} fragments and background keep their initial drift speed while the text stays still`, () => {
+    const label = { style: {}, offsetWidth: 480, offsetHeight: 306 }
+    const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), label)
+    r.setRows([{ kind: view }], view, '')
+    const weights = r.advance(formFor(view), 0, true)
+    const draw = (reduce = false) => r.update({ time: 0, dt: .04, reduce,
+      width: 1440, height: 800, focus: {}, intro: 1, weights })
+    r.select(0, halfFins)
+    for (let i = 0; i < 34; i++) draw()
+    const text = label.style.transform
+    const centers = () => r.debris.map(part => new Vector3().setFromMatrixPosition(part.matrix).multiplyScalar(80))
+    const origin = centers()
+    // Compare equal time windows across the whole wave, so a single turning point cannot look like a slowdown.
+    const sample = () => {
+      const start = r.poses.slice(), before = centers(), angles = r.debris.map(part => part.matrix.elements[0])
+      for (let i = 0; i < 13; i++) {
+        assert.ok(draw().moving, 'reader stopped after the launch')
+        assert.equal(label.style.transform, text)
+      }
+      const after = centers()
+      assert.ok(after.every((v, i) => v.distanceTo(origin[i]) < 44), 'a fragment left the break')
+      assert.ok(r.debris.some((part, i) => Math.abs(part.matrix.elements[0] - angles[i]) > .005), 'no rocking')
+      const drift = after.map((v, i) => v.sub(before[i]))
+      let metal = 0
+      for (let j = 13; j < start.length; j += 16) metal = Math.max(metal, Math.abs(r.poses[j] - start[j]) * 80)
+      return { metal, drift, fragments: drift.reduce((sum, v) => sum + v.length(), 0) / drift.length }
+    }
+    const initial = sample()
+    assert.ok(initial.metal > 1 && initial.metal < 18, `background motion: ${initial.metal}px`)
+    assert.ok(initial.drift.every(v => v.length() < 26), 'a fragment flew away')
+    assert.ok(initial.drift.some(v => v.y > 2) && initial.drift.some(v => v.y < -2), 'floating as one rigid group')
+    for (let i = 0; i < 12; i++) {
+      const { metal, fragments } = sample()
+      assert.ok(Math.abs(metal / initial.metal - 1) < .1, `background pace: ${initial.metal} → ${metal}`)
+      assert.ok(Math.abs(fragments / initial.fragments - 1) < .3, `fragment pace: ${initial.fragments} → ${fragments}`)
+    }
+    assert.equal(draw(true).moving, false)
+    const still = shardPoses(r), background = r.poses.slice()
+    assert.equal(draw(true).moving, false)
+    assert.deepEqual(shardPoses(r), still)
+    assert.deepEqual(r.poses, background)
+  })
+  test(`${view} splits the nearest fins into separate coated pieces and rejoins them on return`, () => {
+    const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), { style: {}, offsetWidth: 480, offsetHeight: 306 })
+    r.setRows([{ kind: view }], view, '')
+    const weights = r.advance(formFor(view), 0, true)
+    const plates = r.root.children[0]
+    const draw = () => {
+      r.update({ time: 0, dt: 0, reduce: true, width: 1440, height: 800, focus: {}, intro: 1, weights })
+      const groups = new Map()
+      let previous = -Infinity
+      for (let i = 0; i < plates.count; i++) {
+        const block = new Matrix4()
+        plates.getMatrixAt(i, block)
+        assert.ok(block.elements[14] >= previous, 'metal pieces are out of depth order')
+        previous = block.elements[14]
+        const slot = r.order[i].slot
+        if (!groups.has(slot)) groups.set(slot, [])
+        groups.get(slot).push(block)
+      }
+      return groups
+    }
+    r.select(0, halfFins)
+    const groups = draw()
+    assert.equal(groups.get(-1)?.length, 12, 'flying fragments bypass the coated metal draw')
+    assert.ok(plates.material.transparent && !plates.material.depthWrite)
+    const offsets = view === 'tasks' ? [4, 5, 6, 7] : view === 'expenses' ? [6, 9, 12, 15] : [6, 12, 18, 24]
+    for (const sign of [-1, 1]) {
+      const track = offsets.map(d => groups.get(halfFins + sign * d))
+      assert.deepEqual(track.map(g => g.length), [5, 4, 3, 2])
+      for (const [rank, blocks] of track.entries()) {
+        const origin = new Matrix4().fromArray(r.poses, (halfFins + sign * offsets[rank]) * 16)
+        const centers = blocks.map(m => new Vector3().setFromMatrixPosition(m))
+        assert.equal(new Set(centers.map(v => v.toArray().join())).size, blocks.length)
+        assert.ok(blocks.every(m => m.determinant() > 0 && m.determinant() < origin.determinant() * .8), 'intact fin beneath pieces')
+        const total = blocks.reduce((sum, m) => sum + m.determinant(), 0)
+        assert.ok(Math.abs(total / origin.determinant() - 1) < .001, 'lost metal when splitting')
+      }
+    }
+    assert.equal(groups.get(halfFins).length, 1)
+    assert.equal(groups.get(95).length, 1)
+    r.select(0, 0)
+    const start = draw()
+    assert.equal(start.get(fins - 1).length > 1, view === 'tasks', 'only the ring joins across the seam')
+    assert.equal(start.get(halfFins + offsets[0]).length, 1)
+    r.select(-1)
+    const closed = draw()
+    assert.equal(closed.size, fins)
+    assert.equal(plates.count, fins)
+    assert.ok([...closed.values()].every(g => g.length === 1))
+  })
+  test(`${view} gives neighboring cuts varied thickness instead of identical strips`, () => {
+    const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), { style: {}, offsetWidth: 480, offsetHeight: 306 })
+    r.setRows([{ kind: view }], view, '')
+    const weights = r.advance(formFor(view), 0, true)
+    r.select(0, halfFins)
+    r.update({ time: 0, dt: 0, reduce: true, width: 1440, height: 800, focus: {}, intro: 1, weights })
+    const slot = halfFins + (view === 'tasks' ? 4 : 6)
+    const shapes = r.root.children[0].geometry.getAttribute('fracture')
+    const polyShapes = r.root.children[0].geometry.getAttribute('polyShape')
+    const thickness = r.order.filter(piece => piece.slot === slot).map(piece => {
+      const matrix = piece.matrix.elements
+      return Math.hypot(matrix[4], matrix[5], matrix[6]).toFixed(4)
+    })
+    const jagged = r.order.map((piece, index) => piece.slot === slot ? [
+      shapes.getX(index), shapes.getY(index), shapes.getZ(index), shapes.getW(index)
+    ].map(value => value.toFixed(4)).join(',') : '').filter(Boolean)
+    const sides = r.order.map((piece, index) => piece.slot === slot ? polyShapes.getX(index) : 0).filter(Boolean)
+    assert.ok(new Set(thickness).size > 1, 'all neighboring pieces have identical thickness')
+    assert.ok(jagged.some(shape => shape !== '0.0000,0.0000,0.0000,0.0000'), 'all neighboring pieces keep rectangular silhouettes')
+    assert.ok(new Set(jagged).size > 1, 'all neighboring pieces share one silhouette')
+    assert.ok(sides.every(value => value >= 3 && value <= 6) && new Set(sides).size > 1, 'all neighboring pieces use one polygon type')
+  })
+  test(`dragging a ${view} card pulls the fragments and nearby metal, then releases both`, () => {
+    const camera = new OrthographicCamera(-9, 9, 5, -5)
+    const make = () => {
+      const ribbon = createRibbon(camera, { style: {}, offsetWidth: 480, offsetHeight: 306 })
+      ribbon.setRows([{ kind: view }], view, '')
+      ribbon.advance(formFor(view), 0, true)
+      ribbon.select(0, halfFins)
+      return ribbon
+    }
+    const r = make(), idle = make()
+    const weights = r.advance(formFor(view), 0, true)
+    const draw = (reduce = false) => {
+      const frame = { time: 0, dt: .02, reduce, width: 1440, height: 800, focus: {}, intro: 1, weights }
+      idle.update(frame)
+      return r.update(frame)
+    }
+    draw(true)
+    const debris = r.debris
+    const still = shardPoses(r)
+    const center = (m, i) => new Vector3().fromArray(m, i * 16 + 12)
+    // Cancel the camera against an untouched model at the same point in its drift.
+    r.lens.aim(.8, -.45, true)
+    for (let i = 0; i < 60; i++) draw()
+    const turn = new Matrix4().fromArray(r.poses).multiply(new Matrix4().fromArray(idle.poses).invert())
+    const rest = shardPoses(idle)
+    const shards = shardPoses(r)
+    for (let i = 0; i < debris.length; i++) {
+      const expected = new Matrix4().fromArray(rest, i * 16).premultiply(turn)
+      assert.ok(expected.elements.every((v, j) => Math.abs(v - shards[i * 16 + j]) < .0001),
+        'fragment stayed aligned to the screen as the metal turned')
+    }
+    r.lens.aim()
+    for (let i = 0; i < 60; i++) draw()
+    for (const sign of [1, -1]) {
+      r.pull(sign * .6)
+      draw()
+      const poses = idle.poses
+      const cancel = new Matrix4().fromArray(poses).multiply(new Matrix4().fromArray(r.poses).invert())
+      const shift = (before, after, i) => sign * 80 * (center(after, i).applyMatrix4(cancel).x - center(before, i).x)
+      const displaced = shardPoses(r)
+      const baseline = shardPoses(idle)
+      const drift = debris.map((_, i) => shift(baseline, displaced, i))
+      assert.ok(drift.filter(px => px > 3).length >= 8, 'fragments only followed the camera')
+      assert.ok(Math.max(...drift) - Math.min(...drift) > 2, 'fragments moved as a rigid group')
+      const near = halfFins + (view === 'notes' ? 6 : 4)
+      const middle = halfFins + (view === 'notes' ? 24 : view === 'expenses' ? 12 : 9)
+      const follow = shift(poses, r.poses, near)
+      const tail = shift(poses, r.poses, middle)
+      assert.ok(follow > 14 && tail > 2 && tail < follow * .75, `weak local pull: ${follow} → ${tail}px`)
+      assert.ok(Math.abs(shift(poses, r.poses, 36)) < .01, 'pull reached the far side')
+    }
+    r.pull(null)
+    assert.ok(draw().moving)
+    for (let i = 0; i < 40; i++) draw()
+    assert.equal(draw().moving, true)
+    assert.deepEqual(shardPoses(r), shardPoses(idle))
+    assert.deepEqual(r.poses, idle.poses)
+    r.pull(.6)
+    assert.equal(draw(true).moving, false)
+    assert.deepEqual(shardPoses(r), still)
+  })
+}
+test('metal inlays stay at the edge instead of drawing stripes across the face', () => {
+  const r = createRibbon(new OrthographicCamera(), {})
+  for (const view of ['tasks', 'expenses', 'notes', 'focus']) {
+    r.setRows([{ kind: view, weight: 1 }], view, '')
+    r.update({ time: 0, dt: 0, reduce: true, width: 770, height: 700, focus: {}, intro: 1,
+      weights: r.advance(formFor(view), 0, true) })
+    const local = new Matrix4().fromArray(r.poses, 16).invert()
+    for (const mark of r.root.children.slice(1, 3)) {
+      const m = new Matrix4()
+      mark.getMatrixAt(1, m)
+      m.premultiply(local)
+      for (const axis of [1, 2]) {
+        const extent = Math.abs(m.elements[axis * 5]) / 2
+        const offset = Math.abs(m.elements[12 + axis])
+        assert.ok(offset - extent > 0 && offset + extent <= .51, `${view} inlay crosses the flat`)
+      }
+    }
+  }
+})
+test('brushed metal keeps its studio lighting independent of view-space position', () => {
+  const material = brushedMetal()
+  const shader = {
+    uniforms: {},
+    vertexShader: '#include <beginnormal_vertex>\n#include <begin_vertex>',
+    fragmentShader: '#include <roughnessmap_fragment>\n#include <opaque_fragment>'
+  }
+  material.onBeforeCompile(shader)
+  assert.doesNotMatch(shader.fragmentShader, /vViewPosition\.[xy]/)
+  assert.doesNotMatch(shader.fragmentShader, /float tool = dot\(millPoint/)
+  assert.match(shader.fragmentShader, /vec3 n = normalize\(normal\)/)
+  assert.match(shader.vertexShader, /attribute vec4 fracture/)
+  assert.match(shader.vertexShader, /attribute vec2 polyShape/)
+})
+test('fragments leave in waves, follow the break across a single-column pan and gather on return', () => {
+  const camera = new OrthographicCamera(-9.2, 9.2, 4.3, -4.3)
+  const r = createRibbon(camera, { style: {}, offsetWidth: 480, offsetHeight: 306 })
+  const debris = r.debris
+  const weights = r.advance('mobius', 0, true)
+  r.setRows([{ kind: 'tasks' }], 'tasks', '')
+  const draw = (dt, shift = 0, reduce = false) => {
+    const reading = r.advancePickup(dt, reduce)
+    r.update({ time: 0, dt, reduce, width: 920, height: 430, focus: {}, intro: 1, weights, reading, shift })
+    return debris.length
+  }
+  draw(0, 0, true)
+  r.select(0, 24, { side: 1, y: 0, edge: 5.52, single: true })
+  const launch = Array.from({ length: 55 }, () => draw(.02))
+  const settled = launch.at(-1)
+  assert.ok(settled > 0 && launch.some(n => n > 0 && n < settled), 'all fragments popped in together')
+  const rest = shardPoses(r)
+  draw(0, -150)
+  for (let i = 0; i < settled; i++) {
+    const x = i * 16 + 12
+    assert.ok(Math.abs(debris[i].matrix.elements[12] - rest[x] + 3) < .001, 'fragment detached from the panning ring')
+  }
+  r.select(-1)
+  const returning = Array.from({ length: 25 }, () => draw(.02))
+  assert.ok(returning[0] && returning.some(n => n > 0 && n < settled), 'fragments vanished on release')
+  assert.equal(returning.at(-1), 0)
+  r.select(0, 24, { side: 1, y: 0, edge: 5.52, single: true })
+  assert.equal(draw(0, 0, true), settled)
+})
+test('the end links of a zoomed mobile ledger scatter fragments into view before print', () => {
+  const width = 390, height = 244
+  const camera = new OrthographicCamera()
+  const r = createRibbon(camera, { style: {}, offsetWidth: 354, offsetHeight: 280 })
+  const weights = r.advance('helix', 0, true)
+  camera.right = frameRibbon(width / height, weights).span / 2
+  camera.left = -camera.right
+  camera.top = camera.right * height / width
+  r.setRows([{ kind: 'expenses' }], 'expenses', '')
+  const debris = r.debris
+  const draw = reduce => r.update({ time: 0, dt: .02, reduce, width, height, focus: {}, intro: 1, weights })
+  for (const slot of [9, 183]) {
+    r.select(-1)
+    draw(true)
+    r.select(0, slot)
+    for (let i = 0; i < 26; i++) draw(false)
+    let visible = 0
+    for (let i = 0; i < debris.length; i++) {
+      const m = debris[i].matrix.elements
+      if (Math.abs(m[12]) < camera.right && Math.abs(m[13]) < camera.top) visible++
+    }
+    assert.ok(visible >= 4, `only ${visible} fragments in view at link ${slot}`)
+  }
+})
+test('picking another fin gives the old card a full return while paging stays quick', () => {
+  const r = createRibbon(new OrthographicCamera(), { style: {} })
+  r.setRows([{ kind: 'tasks' }, { kind: 'tasks' }], 'tasks', '')
+  const returnTime = (row, slot) => {
+    r.select(0, 26)
+    r.advancePickup(0, true)
+    r.select(row, slot)
+    for (let ms = 10; ms <= 600; ms += 10) {
+      if (r.advancePickup(.01, false).slot !== 26) return ms
+    }
+    assert.fail('old card never returned')
+  }
+  const close = returnTime(-1)
+  assert.ok(close >= 470 && close <= 490)
+  assert.equal(returnTime(1, 104), close)
+  assert.ok(returnTime(1) <= 250)
+})
 test('card extraction clears neighbors before unfolding, reverses and hands off one plate at a time', () => {
   for (const view of ['tasks', 'expenses', 'notes']) {
     const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
     const label = { style: {}, offsetWidth: 380, offsetHeight: 232 }
     const ribbon = createRibbon(camera, label)
     ribbon.setRows([{ kind: view, id: 'a' }, { kind: view, id: 'b' }], view, '')
+    const debris = ribbon.debris
     const draw = (frames, reduce = false) => {
       for (let i = 0; i < frames; i++) {
         const weights = ribbon.advance(formFor(view), .02, reduce)
@@ -577,12 +1122,23 @@ test('card extraction clears neighbors before unfolding, reverses and hands off 
     assert.ok(gap(start, early, view === 'notes' ? 32 : 27) > .12, `no clearance: ${view}`)
     assert.ok(sheetWidth(early, 26) < 1.55, `premature unfolding: ${view}`)
     assert.equal(Number(label.style.opacity), 0)
-    const opened = draw(30)
+    draw(8)
+    const burstStart = shardPoses(ribbon)
+    draw(5)
+    const burstEnd = shardPoses(ribbon)
+    assert.ok(burstStart.some((value, i) => i % 16 === 12 && Math.abs(value - burstEnd[i]) > .001),
+      `${view}: pickup debris did not scatter during the launch`)
+    const opened = draw(17)
     assert.equal(Number(label.style.opacity), 1)
     assert.ok(xSize(opened, 26) > 5)
+    assert.ok(debris.length, `${view}: pickup debris stayed hidden`)
+    assert.ok(shardPoses(ribbon).some((value, i) => i % 16 === 12 && Math.abs(value) > .05),
+      `${view}: pickup debris stayed at the origin`)
     ribbon.select(1, 104)
     for (let i = 0; i < 55; i++) {
       const m = draw(1)
+      if (!i) assert.ok(debris.length, `${view}: the outgoing fragments disappeared before the sheet returned`)
+      if (i === 2) assert.ok(label.style.opacity > 0 && label.style.opacity < 1, `${view}: outgoing text vanished on pick`)
       assert.ok(Math.min(sheetWidth(m, 26), sheetWidth(m, 104)) < 1.55, `two open plates: ${view}`)
     }
     assert.ok(xSize(ribbon.poses, 104) > 5)
@@ -592,12 +1148,13 @@ test('card extraction clears neighbors before unfolding, reverses and hands off 
     assert.ok(gap(draw(1), returning, 104) < 1, `jump on reversal: ${view}`)
     ribbon.select(-1)
     assert.deepEqual(draw(1, true), start)
+    assert.equal(debris.length, 0, `${view}: pickup debris stayed after return`)
     ribbon.select(0, 26)
     assert.equal(xSize(draw(1, true), 26), xSize(opened, 26))
   }
 })
 test('a card clears the viewport edges and keeps turning in the same direction', () => {
-  for (const [view, slot] of [['expenses', 0], ['tasks', 103], ['notes', 143]]) {
+  for (const [view, slot] of [['expenses', 0], ['tasks', 103], ['notes', fins - 1]]) {
     const camera = new OrthographicCamera()
     const ribbon = createRibbon(camera, { style: {}, offsetWidth: 388, offsetHeight: 244 })
     const width = 1080, height = 428
@@ -644,13 +1201,71 @@ test('the running rotor cruises at one revolution per minute', () => {
   const start = run()
   assert.ok(Math.abs(run() - start - 2 * Math.PI / 1800) < .00001)
 })
+function rotorFixture() {
+  const r = createRibbon(new OrthographicCamera(), {})
+  r.setRows([], 'focus', '')
+  const weights = r.advance('turbine', 0, true)
+  const ticks = r.root.children[3].instanceMatrix.array
+  const length = (m, i) => Math.hypot(...m.slice(i * 16, i * 16 + 3))
+  return {
+    draw: (focus, dt, reduce = false) => r.update({ time: 0, dt, reduce, width: 770, height: 700, focus, intro: 1, weights }),
+    blade: i => length(r.poses, i),
+    angle: i => Math.atan2(r.poses[i * 16 + 13], r.poses[i * 16 + 12]),
+    mark: i => length(ticks, i)
+  }
+}
+test('rotor opens in banks, locks the scale while paused and releases without losing its angle', () => {
+  const { draw, blade, mark, angle } = rotorFixture()
+  const run = { active: true, running: true, remaining: .7 }, pause = { ...run, running: false }
+  draw({}, 0)
+  const rest = mark(0), base = [blade(0), blade(8)]
+  draw(run, .16)
+  assert.ok(blade(0) - base[0] > blade(8) - base[1] + .08, 'blades opened in unison')
+  draw(run, 1)
+  const heading = angle(0)
+  assert.ok(draw(pause, .07).moving)
+  assert.equal(draw(pause, 1.5).moving, false)
+  assert.ok(mark(0) > rest + .1 && mark(1) < rest, 'scale did not clamp on pause')
+  assert.ok(Math.abs(angle(0) - heading) < 1e-6)
+  const held = mark(0)
+  draw(run, .08)
+  assert.ok(mark(0) < held && mark(0) > rest && Math.abs(angle(0) - heading) < .003)
+  draw(run, 1)
+  assert.ok(angle(0) < heading)
+  assert.equal(mark(0), rest)
+  draw(pause, 0, true)
+  assert.equal(mark(0), held)
+  assert.equal(draw(run, 0, true).moving, false)
+  assert.equal(mark(0), rest)
+})
+test('the completion pulse couples each fixed hour mark to the blades passing underneath', () => {
+  const { draw, mark, blade, angle } = rotorFixture()
+  draw({ running: true, active: true, remaining: .01 }, 10)
+  draw({}, 1.5)
+  const rest = mark(0), base = Array.from({ length: fins }, (_, i) => blade(i))
+  const peaks = []
+  for (let t = 0; t < 2.4; t += .04) {
+    draw({ finished: true, finishAge: t }, .04)
+    for (const slot of [0, quarterFins, halfFins, quarterFins * 3]) {
+      if (mark(slot) < rest + .08 || peaks.includes(slot)) continue
+      const below = base.findIndex((_, i) => Math.cos(angle(i) - Math.PI / 2 + slot * 2 * Math.PI / fins) > .9998)
+      assert.ok(below >= 0 && blade(below) > base[below] + .04, `missed the moving blade at ${slot}`)
+      peaks.push(slot)
+    }
+  }
+  assert.deepEqual(peaks, [0, quarterFins, halfFins, quarterFins * 3], 'missing clockwise mechanical handoff')
+  assert.equal(mark(0), rest)
+  draw({ finished: true, finishAge: .3 }, 0, true)
+  assert.equal(mark(0), rest)
+  assert.equal(draw({}, 0).moving, false)
+})
 test('fins travel before resizing and a route change preserves the actual pose', () => {
   const ribbon = createRibbon(new OrthographicCamera(), {})
   function draw(view, dt, reduce = false) {
     const weights = ribbon.advance(formFor(view), dt, reduce)
     ribbon.update({ time: 0, dt, reduce, width: 770, height: 700, night: false, focus: {}, intro: 1, weights })
     const sorted = ribbon.root.children[0].instanceMatrix.array
-    for (let i = 30; i < sorted.length; i += 16) assert.ok(sorted[i] >= sorted[i - 16])
+    for (let i = 30; i < ribbon.root.children[0].count * 16; i += 16) assert.ok(sorted[i] >= sorted[i - 16])
     return ribbon.poses.slice()
   }
   const length = m => Math.hypot(m[0], m[1], m[2])
@@ -670,6 +1285,7 @@ test('fins travel before resizing and a route change preserves the actual pose',
 test('moving targets do not flip fins in mid-air', () => {
   const ribbon = createRibbon(new OrthographicCamera(), {})
   const plates = ribbon.poses
+  assert.equal(plates.length, fins * 16)
   const previous = plates.slice()
   let time = 0
   for (const view of ['notes', 'focus', 'tasks', 'expenses', 'notes']) {
@@ -691,7 +1307,7 @@ test('moving targets do not flip fins in mid-air', () => {
   }
 })
 test('record waves respond to edits, not repainting or the passage of time', () => {
-  const signals = createSignals(144)
+  const signals = createSignals(fins)
   const task = { kind: 'tasks', id: 'task', done: false }
   const sync = () => signals.sync([task], 'tasks', 0, recordAt)
   sync()
@@ -700,10 +1316,10 @@ test('record waves respond to edits, not repainting or the passage of time', () 
   sync()
   const start = signals.advance(0, .16, false, true, false)
   assert.ok(start.level > 0 && start.pulse > 0 && start.hot > 0)
-  assert.equal(signals.advance(143, .16, false, false, false).level, 0)
+  assert.equal(signals.advance(fins - 1, .16, false, false, false).level, 0)
   sync()
   assert.ok(signals.advance(0, .1, false, true, false).pulse > start.pulse)
-  assert.equal(signals.advance(143, 0, true, false, true).lift, 1)
+  assert.equal(signals.advance(fins - 1, 0, true, false, true).lift, 1)
   signals.sync([{ kind: 'expenses', id: 'bill', weight: .25 }], 'expenses', '2026-12', recordAt)
   assert.equal(signals.advance(0, 0, true, false, false).level, .5)
   signals.sync([], 'notes', 'empty', recordAt)
@@ -723,7 +1339,7 @@ test('fins reverse in flight without teleporting, and reduced motion snaps all s
   assert.deepEqual(fold.advance('mobius', 0, false), mid)
   assert.deepEqual(fold.advance('mobius', 0, true), { helix: 0, archive: 0, turbine: 0 })
   assert.equal(recordAt(3, 0), -1)
-  for (let n = 1; n <= 144; n++) {
+  for (let n = 1; n <= fins; n++) {
     for (let row = 0; row < n; row++) assert.equal(recordAt(slotAt(row, n), n), row)
   }
 })
@@ -737,6 +1353,60 @@ test('fold duration is bounded and retargeting keeps the current pose', () => {
   fold.advance('archive', FOLD_DURATION, false)
   assert.equal(fold.done, true)
   assert.ok(FOLD_DURATION < 1.45)
+})
+test('travel leads resizing without a dead stop between the two phases', () => {
+  const forms = ['mobius', 'helix', 'archive', 'turbine']
+  for (const from of forms) for (const to of forms) {
+    if (from === to) continue
+    const path = `${from} → ${to}`
+    const fold = createFold()
+    fold.advance(from, 0, true)
+    let previous = 0
+    for (let step = 1; step <= 16; step++) {
+      fold.advance(to, FOLD_DURATION / 20, false)
+      const poses = Array.from({ length: fins }, (_, i) => fold.motion(i))
+      const mean = key => poses.reduce((sum, p) => sum + p[key], 0) / fins
+      const travel = mean('travel'), size = mean('size')
+      if (step === 10) assert.ok(travel > size + .4, `lost the two phases: ${path}`)
+      if (step >= 7) assert.ok(travel + size - previous > .035, `stall at ${step * 5}%: ${path}`)
+      previous = travel + size
+    }
+  }
+})
+test('ledger bridges narrow before reaching the rack and the centre files unfold first', () => {
+  const r = createRibbon(new OrthographicCamera(), {})
+  const draw = (view, dt, reduce = false) => r.update({ time: 0, dt, reduce, width: 778, height: 698,
+    focus: {}, intro: 1, weights: r.advance(formFor(view), dt, reduce) })
+  r.setRows([{ kind: 'expenses', weight: 1 }], 'expenses', '')
+  draw('expenses', 0, true)
+  r.reset(false)
+  r.setRows([], 'notes', '')
+  // The first visible frame can be just past halfway on a high-refresh display.
+  draw('notes', FOLD_DURATION * .502)
+  draw('notes', FOLD_DURATION * .098)
+  const files = r.root.children[4]
+  const height = slot => {
+    const i = r.order.findIndex(p => p.slot === slot) * 16
+    return Math.hypot(...files.instanceMatrix.array.subarray(i + 4, i + 7))
+  }
+  assert.ok(new Vector3().fromArray(r.poses, (halfFins + 2) * 16 + 4).length() < .1, 'tall rung crossed the rack')
+  assert.ok(files.visible && height(halfFins) > .2 && height(0) === 0, 'all files appeared together')
+  draw('notes', FOLD_DURATION * .4)
+  assert.ok(height(0) > .99 && height(halfFins) > .99)
+})
+test('the archive opens from the middle rows and retracts symmetrically from both ends', () => {
+  const fold = createFold()
+  for (const target of ['archive', 'mobius']) {
+    fold.advance(target, FOLD_DURATION * .25, false)
+    for (let col = 0; col < 6; col++) {
+      const edge = fold.motion(col), centre = fold.motion(halfFins - 6 + col)
+      assert.deepEqual(edge, fold.motion(fins - 6 + col))
+      assert.deepEqual(centre, fold.motion(halfFins + col))
+      assert.equal(centre.travel > edge.travel, target === 'archive')
+    }
+    fold.advance(target, FOLD_DURATION, false)
+    for (let i = 0; i < fins; i++) assert.deepEqual(fold.motion(i), { travel: 1, turn: 1, size: 1 })
+  }
 })
 test('cards follow the ledger month, archive source, task links and search without changing a v1 save', () => {
   const d = fresh(date)
@@ -785,6 +1455,55 @@ test('the camera does not jerk at the midpoint of a fold', () => {
   const deltaBefore = span(.5) - span(.49)
   const deltaAfter = span(.51) - span(.5)
   assert.ok(Math.abs(deltaBefore - deltaAfter) < .001)
+})
+test('the outer archive rows clear the frame as the running rotor unfolds', () => {
+  const r = createRibbon(new OrthographicCamera(), {})
+  const width = 541, height = 870
+  const draw = (view, dt, reduce = false) => {
+    const weights = r.advance(formFor(view), dt, reduce)
+    r.update({ time: 0, dt, reduce, width, height, focus: { running: true, active: true }, intro: 1, weights })
+    return frameRibbon(width / height, weights).span / 2
+  }
+  r.setRows([], 'focus', '')
+  draw('focus', 0, true)
+  draw('focus', 10)
+  r.reset(false)
+  r.setRows([{ kind: 'notes', text: '长'.repeat(4000) }], 'notes', '')
+  for (let frame = 1; frame <= 72; frame++) {
+    const half = draw('notes', FOLD_DURATION / 72), m = r.poses
+    for (let j = 0; j < m.length; j += 16) {
+      const edge = Math.abs(m[j + 12]) + (Math.abs(m[j]) + Math.abs(m[j + 4]) + Math.abs(m[j + 8])) / 2
+      assert.ok(edge < half, `clipped archive fin ${j / 16} on frame ${frame}`)
+    }
+  }
+})
+test('hover tilt reaches the next fin after the target and returns without tilting distant fins', () => {
+  for (const view of ['tasks', 'expenses', 'notes', 'focus']) {
+    const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), {})
+    const weights = r.advance(formFor(view), 0, true)
+    r.setRows(Array.from({ length: fins }, (_, id) => ({ id, kind: view })), view, '')
+    const draw = () => r.update({ time: 0, dt: .02, reduce: false, width: 1440, height: 800, focus: {}, intro: 1, weights })
+    // Hold the ledger still and isolate local rotation from the lens.
+    const point = slot => {
+      if (view === 'focus') r.hoverRotor(slot)
+      else r.hover(slot, slot, 0, 0)
+      r.lens.aim()
+    }
+    point(0)
+    draw()
+    const start = r.poses.slice()
+    const changed = slot => r.poses.subarray(slot * 16 + 4, slot * 16 + 12)
+      .some((v, i) => Math.abs(v - start[slot * 16 + 4 + i]) > .00001)
+    const next = halfFins + (view === 'notes' ? 6 : view === 'expenses' ? 3 : 1)
+    point(halfFins)
+    draw()
+    assert.ok(changed(halfFins) && !changed(next), `${view} lifted in unison`)
+    for (let i = 0; i < 10; i++) draw()
+    assert.ok(changed(next) && !changed(quarterFins), `${view} missed the local wave`)
+    point(0)
+    for (let i = 0; i < 50; i++) draw()
+    assert.ok(!changed(next) && !changed(halfFins), `${view} did not settle`)
+  }
 })
 test('looking across a model changes depth, keeps labels registered, and returns to rest', () => {
   for (const view of ['tasks', 'expenses', 'notes']) {
@@ -970,6 +1689,22 @@ test('backup validation refuses invalid IDs, dates, flags and timer fields', () 
   }
 })
 
+test('task ring colours stay continuous across bends, status changes and the seam', () => {
+  const r = createRibbon(new OrthographicCamera(), {})
+  const weights = r.advance('mobius', 0, true)
+  const tasks = [{ date }, { date, done: true }, { date: '2026-12-30' }]
+  for (const rows of [[], tasks]) for (const night of [false, true]) {
+    r.setRows(rows, 'tasks', '', null, { date })
+    r.update({ time: 0, dt: 0, reduce: true, width: 778, height: 698, night, focus: {}, intro: 1, weights })
+    const colors = []
+    for (const { slot, color } of r.order) colors[slot] = color.clone().convertLinearToSRGB().toArray()
+    for (let i = 0; i < fins; i++) {
+      const prev = colors.at(i - 1)
+      assert.ok(colors[i].every((c, j) => Math.abs(c - prev[j]) < .1), `abrupt colour at task fin ${i}`)
+    }
+  }
+})
+
 test('record status, length, category and monthly usage change the visible metal without changing slots', () => {
   const frame = (view, row, usage) => {
     const r = createRibbon(new OrthographicCamera(), {})
@@ -982,8 +1717,12 @@ test('record status, length, category and monthly usage change the visible metal
   }
   const late = { date: '2026-12-30', kind: 'tasks' }
   const due = frame('tasks', { ...late, date })
-  assert.ok(frame('tasks', late).span > due.span)
-  assert.ok(frame('tasks', { ...late, done: true }).span < due.span)
+  const overdue = frame('tasks', late), done = frame('tasks', { ...late, done: true })
+  for (const task of [overdue, done]) {
+    assert.deepEqual(task.positions, due.positions, 'task status changed the ring contour')
+    assert.notDeepEqual(task.tint, due.tint)
+  }
+  assert.notDeepEqual(overdue.tint, done.tint)
   const note = text => frame('notes', { kind: 'notes', text })
   assert.ok(note('实验记录'.repeat(200)).span > note('短文').span)
   const bill = (accent, weight = 1, usage) => frame('expenses', { kind: 'expenses', accent, weight }, usage)
@@ -998,7 +1737,7 @@ test('record status, length, category and monthly usage change the visible metal
   assert.notDeepEqual(full.tint, bill(0xb68a67, 1, 1.01).tint)
 })
 
-test('archived minutes fill six rotor blades per local hour and leave the timer scale alone', () => {
+test('archived minutes fill ten rotor blades per local hour and leave the timer scale alone', () => {
   const r = createRibbon(new OrthographicCamera(), {})
   const weights = r.advance('turbine', 0, true)
   const session = (hour, minutes) => ({ until: +new Date(2026, 11, 30, hour, 35), minutes })
@@ -1006,14 +1745,24 @@ test('archived minutes fill six rotor blades per local hour and leave the timer 
     r.setRows([], 'focus', 'week', null, { sessions })
     r.update({ time: 0, dt: 0, reduce: true, width: 770, height: 700, night: false,
       focus: { active: true, remaining: .4 }, intro: 1, weights })
-    const spans = Array.from({ length: 144 }, (_, i) => Math.hypot(...r.poses.slice(i * 16, i * 16 + 3)))
+    const spans = Array.from({ length: fins }, (_, i) => Math.hypot(...r.poses.slice(i * 16, i * 16 + 3)))
     return { spans, ticks: r.root.children[3].instanceColor.array.slice() }
   }
   const empty = draw([])
   const filled = frame => frame.spans.flatMap((v, i) => v > empty.spans[i] + .001 ? [i] : [])
   const day = draw([session(9, 20), session(9, 10), session(23, 60)])
-  assert.deepEqual(filled(day), [54, 55, 56, 138, 139, 140, 141, 142, 143])
+  assert.deepEqual(filled(day), [...Array.from({ length: blades / 2 }, (_, i) => 9 * blades + i), ...Array.from({ length: blades }, (_, i) => 23 * blades + i)])
   assert.deepEqual(day.ticks, empty.ticks)
-  assert.deepEqual(filled(draw([session(0, 60), session(10, 120)])), [0, 1, 2, 60, 61, 62, 63, 64, 65])
+  assert.deepEqual(filled(draw([session(0, 60), session(10, 120)])), [...Array.from({ length: blades / 2 }, (_, i) => i), ...Array.from({ length: blades }, (_, i) => 10 * blades + i)])
   assert.deepEqual(draw([]), empty)
+  const ticks = r.root.children[3].instanceMatrix.array
+  for (let i = 0; i < fins; i++) {
+    assert.equal(Math.hypot(ticks[i * 16], ticks[i * 16 + 1]) > .15, i % (fins / 12) === 0)
+  }
+  draw(Array.from({ length: 24 }, (_, hour) => session(hour, hour + 1)))
+  for (let hour = 0; hour < 24; hour++) {
+    for (const slot of [hour * blades, hour * blades + blades - 1]) {
+      assert.deepEqual(r.hoverRotor(slot), { hour, minutes: hour + 1 })
+    }
+  }
 })

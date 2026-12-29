@@ -1,5 +1,547 @@
 # Rysta 的数字终端 V0.2 · Project Observatory 交接
 
+## 转场连续衔接与矩阵沿列成形（最新，本地回归通过）
+
+### 1. 当前总目标与验收标准
+用户反馈「切换的时候有明显的顿挫感，感觉不自然」「矩阵不单单是节奏的问题，变换的方式也很突兀」。四模型 12 个方向先移动后变形但中间不停住，矩阵先收窄、对列、沿轨滑入，片身逐排展开。无裁边或卡死，可中断、可减少动态。观感待用户确认。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `createFold.motion`、`createRibbon.transit`：尺寸变化在位移结束前逐组接入，去掉快速来回摇摆。进入矩阵独立使用 `fileAxis`，沿列与跨列分开插值，旧片先收成短脊再伸长；`update` 按 `rowDistance` 从中间两排向外展出片身与顶边，隐藏未展开的实例。
+- `tests/logic.test.js` 用连续采样替代要求所有片同时停住的断言，检查横档收窄、50.2% 首帧和中外排分步出现。`docs/OBSERVATORY.md` 同步。前一轮的 `src/engine/camera.js` 取景补偿仍保留。
+
+### 3. 已运行验证与真实结果
+- 改前 6 次开发端切换采样最大帧间隔 12 ms，单测复现 `stall at 60%: mobius → helix`、`tall rung crossed the rack`。初版录屏 `Timeout 6500ms exceeded`，首次进入矩阵进度 50.2% 复现 `Cannot set properties of null (setting 'needsUpdate')`，已修正中心两排的距离归零。
+- 最终 `npm run verify` 退出 0：115/115 单测、1690 模块构建、15 组浏览器回归、差异检查通过，日志 `.work/flow-final-verify.log`。`node .work/length-framing.mjs` 144 条、`node .work/two-stage-angles.mjs` 420 条裁边 0。隔离 Edge 1440 与 390 各 12 个方向及连续打断通过。`.work/flow-1440.webm` 23.633 秒和 `.work/flow-390.webm` 23.6 秒各抽查 10 帧不同画面。使用 `.work/two-stage-film.mjs` 在内存改路径前缀与顺序，前半段分别从环、螺旋、叶轮进入矩阵。未验实体手机和用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。现有全套已过，工作树未提交、推送或部署，保留未跟踪 `tests/metal.mjs`。
+2. 看上述 `flow-*` 录屏或 `http://127.0.0.1:4317/?demo=1#tasks`，仅离线时 `npm run dev`。按用户观感继续，`two-stage-*` 旧录像已过时。
+
+### 5. 关键约束与已排雷结论
+不要恢复全体在 65% 同时停住再变形，也不要让长横档保持原尺寸直接插入矩阵。矩阵共 40 排，中心在两排之间，最早可见帧必须已有颜色实例。保留 1.22 秒总时长、240 片、原逻辑槽与透明排序、本机监听与演示隔离；不改个人存档、只读参考库或 `AGENTS.md`。
+
+## 四模型分步切换（上一版，已由上节取代）
+
+1. **当前总目标与验收标准**：所有模型互转参考莫比乌斯环 → 双螺旋，先移动和转向，再统一变形。12 个方向不裁边，支持连续改向和减少动态。
+2. **已完成改动清单**：`src/engine/ribbon.js` 的 `createFold.motion` 统一前 65% 沿弧线就位、后 35% 改尺寸，保留螺旋三片分组、阵列按排和叶轮分组。`src/engine/camera.js` 的 `frameRibbon` 在叶轮互转时为长片临时留出空间。`tests/logic.test.js` 新增 12 个方向的分段断言，`docs/OBSERVATORY.md` 同步。前一节首页悬停修复的全套回归也已补齐。
+3. **已运行验证与真实结果**：改前 10 个方向边走边变形；统一后曾报 `clipped archive fin 239 on frame 33`。修正取景后 `node .work/length-framing.mjs` 144 条、`node .work/two-stage-angles.mjs` 420 条路径均无裁边。`npm run verify` 退出 0，114/114 单测、1690 模块构建、15 组浏览器回归和差异检查通过，日志 `.work/two-stage-verify.log`。`node .work/two-stage-film.mjs` 桌面与手机模拟各 12 个方向和连续中断通过，两段录屏各解码 10 个不同画面。未验真机或用户观感。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机演示 `http://127.0.0.1:4317/?demo=1#tasks`，仅离线时 `npm run dev`。录像 `.work/two-stage-1440.webm`、`.work/two-stage-390.webm`。全套已通过，按用户反馈继续。
+5. **关键约束与已排雷结论**：模型间互转仍为 1.22 秒，首页首次入场独立。叶轮长片在尺寸收缩前已经到达环轨或螺旋，旧的叶轮与阵列专用补偿不足。保留未提交工作及未跟踪的 `tests/metal.mjs`，只用本机隔离演示，未提交、推送或部署。下方为历史。
+
+## 2026-12-29 · ① 到 ⑥ 模型与首页精修（本地完成）
+
+### 1. 当前总目标与验收标准
+用户授权「按顺序从1做到6吧」：四模型随角度反光，矩阵近实远淡且保留银灰暗缝，邻片悬停依次响应，转场回弹不裁切，碎片分层且随断口转动，首页卡片、图表与交互在明暗和窄屏下可用。
+
+### 2. 已完成改动清单
+- ①② `src/engine/surface.js` 的 `brushedMetal` 增加按反射方向计算的两片柔光，`src/engine/ribbon.js` 的 `createRibbon/update` 用 `archiveFade` 按镜头深度淡化矩阵，抽卡时退去。
+- ③④⑤ `src/engine/ribbon.js` 的 `update/reset` 按相邻距离错开预抬与倾斜，叶轮邻片跟随弹簧；`transit` 沿位移方向小幅回弹；`scatterDebris` 以断口局部深度区分大小和翻转，以镜头前后位置调整明暗。`tests/logic.test.js` 覆盖四形态传递顺序、范围和归位。
+- ⑥ `src/ui.js` 的 `plot/bars/homeDashboard`、`src/style.css` 的 `.home-card/.trace` 精修数值、单位、完成环与峰值，鼠标悬停专注柱、支出条、随记格时卡底显示明细。`tests/periods.mjs` 检查支出悬停和连续空周日期；`docs/OBSERVATORY.md` 同步六项。
+
+### 3. 已运行验证与真实结果
+- 修复 `fragment stayed aligned to the screen as the metal turned`、`focus lifted in unison` 和首页悬停上移导致支出细条读数消失（`actual: null`）。末次 CSS 修正和新增支出悬停断言后，已补跑 `npm run verify`，退出 0：113/113 单测、1690 模块构建、15 组浏览器回归及 `git diff --check` 通过，仅换行提示。日志 `.work/six-final-verify.log`，4318 已关。
+- 4317 隔离 Edge 演示，1440×900 普通动效下悬停支出峰值条 650 ms，109 帧卡片位移均为 0，读数保持「学习 · ¥94.80」，移开后恢复摘要。`docs/OBSERVATORY.md` 的「可逆展开」已同步悬停反馈说明。
+- `.work/matrix-tone.mjs studio` 明暗同帧偏蓝占比按整数计均为 0%，`length-framing.mjs` 144 条转场裁切 0，`matrix-wave.mjs` 三档两主题 54 相位与末排抽卡回位通过，`ink-check.mjs` 48 组取景通过。`node .work/six-views.mjs` 最终 1440/1120/901/390/320 两主题四周期无横向溢出，桌面三种悬停及移开通过。未验实体设备或用户观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。六项已完成，不要重复实施。保留现有修改和未跟踪的 `tests/metal.mjs`。未提交、推送、部署。
+2. 体验 `http://127.0.0.1:4317/?demo=1`，仅离线时 `npm run dev`。看 `.work/six-home-compare.png` 和 `.work/six-metal-compare.png`（左旧右新）、`.work/six-hover-light.png`。本轮无待补的自动化回归，后续按体验反馈调整。
+
+### 5. 关键约束与已排雷结论
+整卡悬停上移 3 px 会让指针脱离 5 px 支出条；保留静止边界、阴影和箭头。空周相同数值也要按起始日期刷新读数。碎片的缩放与旋转不能依赖镜头 Z，镜头深度只用于明暗。保留透明排序、减少动态、演示隔离及本机监听，不改参考库、个人存档或 `AGENTS.md`。下方为历史。
+
+## 2026-12-29 · 随记矩阵叶片偏蓝（本地验收通过）
+
+1. **目标与验收**：随记矩阵与其余三种模型的银灰色调协调，明暗主题保留亮顶边、暗缝、慢波峰、悬停和抽卡。
+2. **改动**：`src/engine/ribbon.js` 的 `update` 统一片身与片脊的钢灰至银白底色，`crests` 单独驱动顶边，常驻波峰不再给半透明叠层加蓝光。`tests/metal.mjs` 的 `metalChecks` 增加两主题实绘偏蓝占比检查，同步 `docs/OBSERVATORY.md`。
+3. **验证**：改前新增测试报 `blue cast on archive fins: 0.24078421929243674,0.28956715429534646`。最终 `npm run verify` 退出 0，112/112 单测、1690 模块构建、15 组浏览器回归通过，日志 `.work/matrix-tone-verify.log`。`node .work/matrix-tone.mjs after` 同帧对照，其他三模型图片哈希一致；`matrix-wave.mjs` 三档宽度、两主题 54 个相位及末排抽卡回位通过，`rack-highlight.mjs matched` 未检出橙黄，`ink-check.mjs` 48 组无裁边或标记重叠。未验真机。
+4. **下一步**：`git status --short --branch --untracked-files=all`。本机演示 `http://127.0.0.1:4317/?demo=1#notes`，`.work/matrix-compare.png` 左旧右新，`.work/matrix-models.png` 为四模型对照。等待体验反馈，未提交或部署。
+5. **约束**：共享材质仍可能因多层叠加而偏色；保留账本切期扫光、鼠标柔光与原有拾取排序。保留未跟踪的 `tests/metal.mjs`，只用本机隔离演示。
+
+## 2026-12-29 · 任务环两侧渐深、专注页重置计时（本地验收通过）
+
+### 1. 当前总目标与验收标准
+莫比乌斯环从中心向两侧平滑加深，保留 240 片等长、状态提示和叶轮长短节奏；专注页运行或暂停时都可重置，确认后恢复设定时长、不新增历史，取消或归档失败时保留计时。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `update`：按环轨横坐标平滑过渡到钢灰色，降低状态色混合强度，每 30 片的分度只标嵌条，不再把整片涂暗。保留上一节等长与前一节模型加长。
+- `src/ui.js` 的 `timer/panelShell`：共用首页 `restart`，在「专注档案」标题栏的设置时长按钮左边添加重置计时。`src/main.js` 原有 `restart/canReset/resetWarning` 处理确认和归档保护。同步 `README.md`、`docs/OBSERVATORY.md`，更新 `tests/logic.test.js`、`tests/browser.mjs`、`tests/journey.mjs`。
+
+### 3. 已运行验证与真实结果
+- 改前独立浏览器运行和暂停时重置按钮均为 0 个；新单测报 `abrupt colour at task fin 0`。无任务的相邻底色绿色通道最大差浅色 137→1、暗色 57→1，不含材质反光。`node .work/ring-gradient.mjs` 同帧对照，叶轮绿色通道差超过 3 的像素为 0。
+- `node .work/focus-reset.mjs` 五档宽度 1440、1120、901、390、320 验证键盘、鼠标或模拟触控，运行/暂停取消和重置到 12:00，历史数量不变。最终 `npm run verify` 退出 0，112/112 单测、1690 模块构建、15 组浏览器回归和差异检查通过，日志 `.work/gradient-reset-verify.log`。未测实体设备和用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。本轮请求已完成，无待补回归。保留工作树及未跟踪的 `tests/metal.mjs`，未提交、推送或部署。
+2. 本机演示 `http://127.0.0.1:4317/?demo=1#tasks` 和 `#focus`，离线时才 `npm run dev`。查看 `.work/ring-gradient-compare.png`（上旧下新）、`.work/ring-gradient-light.png`、`.work/focus-reset-1440.png` 和 `.work/focus-reset-320.png`。按用户新反馈继续。
+
+### 5. 关键约束与已排雷结论
+原两侧各一片突然变深是 `indexMark` 改了整片底色。保留真实金属反光、状态细嵌条、叶轮时标和中心单一启停入口；重置使用 `restart`，`reset` 是视角复位。演示与个人存档隔离，只监听本机，不动只读参考库和 `AGENTS.md`。以下为历史。
+
+## 2026-12-29 · 莫比乌斯环等长（本地验收通过）
+
+1. **目标与验收**：任务环 240 片等长，状态仍可分辨；保留专注叶轮的长短节奏。
+2. **改动**：`src/engine/ribbon.js` 的 `update` 固定任务环片长为 0.66，保留状态色、抬起、滚转及抽卡。`tests/logic.test.js` 对照三种状态的全部姿态与颜色。同步 `README.md`、`docs/OBSERVATORY.md`。
+3. **验证**：先复现状态引起的轮廓差异。`npm run verify` 退出 0，111/111 单测、生产构建和浏览器回归通过。悬停、切期和勾选共 180 帧，同帧片长最大差小于 0.000001。`.work/ring-even.mjs` 同帧对照叶轮绿色通道差值大于 3 的像素为 0。未测真机。
+4. **下一步**：`git status --short --branch --untracked-files=all`；`.work/ring-even-compare.png` 上旧下新，演示 `http://127.0.0.1:4317/?demo=1#tasks`。未提交、推送或部署。
+5. **约束**：扭转造成的投影变化和悬停整体推近仍保留，片长需在同一帧比较。下节加长的轨道尺寸仍有效。
+
+## 2026-12-29 · 240 片模型加长（本地验收通过）
+
+1. **目标与验收**：四模型沿自身方向适度加长，保留 240 片，全景和转场不裁边、抽卡与拾取对齐。
+2. **改动**：`src/engine/ribbon.js` 的 `mobiusFrames/taskBend/update` 将环轨横跨改为 9.50、双螺旋轴长 10.2、随记排距 0.20，叶轮半径和叶长各增加 0.10，刻度同步外移。`src/engine/camera.js` 调整 `frameRibbon/zoomBy` 的取景与移轴边界。`tests/logic.test.js` 核对轴长、档案拾取和叶轮转档案边界，`docs/OBSERVATORY.md` 同步排距。
+3. **验证**：`npm run verify` 退出 0，111/111 单测、1690 模块构建、15 组浏览器回归通过。`.work/length-framing.mjs`、`length-spin.mjs` 复测 144 条转场及叶轮 64 个角度，越界 0；`pickup-check-240.mjs` 2160 条抽卡路径裁边与翻面均为 0。`ink-check.mjs` 明暗 48 组、`length-rack.mjs` 三档末排抽卡归位通过。未测真机。
+4. **下一步**：`git status --short --branch --untracked-files=all`。同帧对照 `.work/fin-240-extended.png` 左旧右新；本机 `http://127.0.0.1:4317/?demo=1#tasks`。待体验反馈，未提交、推送或部署。
+5. **约束**：窄屏叶轮转档案时，最外排曾在转场末段探出约 1.8 px，现按两形态权重补偿。旧 `.work/framing.mjs` 用固定画布模拟不同宽高比的入场会误报，应按真实尺寸逐帧检查。保留演示隔离和本机监听。
+
+## 2026-12-29 会话交接 · 四模型增至 240 片（本地验收通过）
+
+### 1. 当前总目标与验收标准
+四个模型统一使用 240 个逻辑片位：任务环、账本双螺旋、随记矩阵和专注叶轮保持数据映射、反光、抽卡、触控与减少动态正常，桌面和窄屏不裁边。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js`：片位数量由 192 增至 240；账本变为 80 组三片，随记变为 6 列 × 40 排并收紧排距，专注每小时对应 10 片；保留既有材质、反光、碎片、拾取和透明排序。
+- `tests/logic.test.js`、`tests/journey.mjs`：边界、全片位拾取、账本映射、叶轮小时映射和 240/241 条记录回归同步更新。
+- `docs/OBSERVATORY.md`、`docs/FUSION.md`、`docs/EXPERIENCE.md`：同步 240 片、80 组、6×40 排和每小时 10 片说明。
+
+### 3. 已运行验证与真实结果
+- `npm run verify` 退出 0：110/110 单测、1690 模块生产构建、15 组生产浏览器回归通过；仅有 Windows 换行提示。
+- `node .work/pickup-check-240.mjs`：320、778、1080 三档 × 三模型，共 2160 条片位路径，裁边 0、翻面 0。
+- `node .work/rack-240.mjs`：1440/390/320 明暗主题确认 240 个片位、波峰、引线、抽卡、回位和约 33 FPS；`.work/fin-192-240.png` 可作 192/240 同帧对照。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`；本轮未提交、推送或部署。
+2. 体验 `http://127.0.0.1:4317/?demo=1#tasks`、`#focus`、`#expenses`、`#notes`；查看 `.work/fin-192-240.png` 与 `.work/rack-240-*.png`。
+
+### 5. 关键约束与已排雷结论
+仅本机监听，使用 `?demo=1` 隔离演示；240 片是四模型共用常量，不能只改单一模型。随记排距已从 0.2 调为 0.18，保留片间暗缝；旧 192 片验证脚本不再作为当前验收依据。
+
+## 2026-12-29 会话交接 · ⑤ 金属动态反光、⑥ 专注叶轮精修（①～⑥ 本地验收通过）
+
+### 1. 当前总目标与验收标准
+用户已授权「5和6都推进」。四种模型的片面和倒角随鼠标局部提亮，叶轮在启动、暂停、继续和归档时有清晰的机械联动，计时、阅读、触控、减少动态和待机停绘正常。
+
+### 2. 已完成改动清单
+- `src/engine/surface.js` 的 `brushedMetal`、`src/engine/ribbon.js` 的 `createRibbon/update/hover/reset`、`src/scene.js` 的 `hit/pointermove`：按实际金属切面、距离和法线计算鼠标柔光，片身、片脊和飞片共用，保持透明度，移出后淡出；触控拖动只控制镜头。
+- `src/engine/motion.js` 的 `createDrive`、`src/engine/ribbon.js` 的 `update`：12 组叶片依次展开，暂停锁角并伸出长刻度，继续从原角度松开加速；归档成功时固定刻度和其下实际叶片同步顺时针响应。更新 `tests/logic.test.js`、`tests/metal.mjs`、`docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+
+### 3. 已运行验证与真实结果
+- 改前复现 `weak left face or bevel reflection: 0,0,0,0`、`blades opened in unison` 和 `missing clockwise mechanical handoff`。最终 `npm run verify` 退出 0：110/110 单测、1690 模块构建、15 组生产浏览器回归通过，仅换行提示。日志 `.work/metal-drive-verify.log`。
+- `node .work/metal-drive.mjs`、`node .work/metal-drive.mjs film` 通过。隔离 Edge 桌面明暗同帧对照均有局部增亮，未检出远处增亮、压暗和透明度变化；桌面与 390/320 触屏模拟含减少动态，暂停、继续、单次归档、停绘通过。`.work/metal-drive.webm` 19.1 秒，10 个时间点解码画面均不同，录制时标记鼠标并快进模拟时钟。`node .work/ink-check.mjs` 48 组取景无裁边、标记重叠。未验实体设备与用户观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。保留原工作树及未跟踪的 `tests/metal.mjs`，本轮未提交、推送或部署。
+2. 本机演示 `http://127.0.0.1:4317/?demo=1#tasks`、`http://127.0.0.1:4317/?demo=1#focus`，仅离线时 `npm run dev`。看 `.work/metal-drive-compare.png`（同帧左关右开）和上述录屏。①～⑥ 已完成，后续按用户反馈调整。
+
+### 5. 关键约束与已排雷结论
+仅本机监听，隔离演示。叶轮转速与实际计时独立；固定刻度与转动叶片不能直接按相同下标联动。检查待机停绘时将指针移出画布，中心按钮在完成后重新出现可能触发一次 `pointerleave` 重绘。下文未授权的说明为历史。
+
+## 2026-12-29 会话交接 · ①～④ 已完成，手机阅读构图（上版）
+
+### 1. 当前总目标与验收标准
+任务、账本、随记在手机抽卡后仍能看见断口和飞片，能点露出的模型换卡，保留阅读、翻页、收卡、触控与减少动态；① 悬停预览、② 碎片避让、③ 换卡镜头和④ 手机构图均已通过本地验收。
+
+### 2. 已完成改动清单
+- `src/scene.js` 的 `resize/render/setView`、`src/style.css`：900 px 及以下按 `data-reader` 分区，上模型下卡片，宽至少 568 px 且高不足 540 px 时左模型右卡片；卡片按自身宽度排版。`src/engine/ribbon.js` 的 `update` 先计算断口，整体平移模型，卡片与边签共用落点偏移。
+- `tests/gestures.mjs` 覆盖断口留白、安全区、转屏、按实际卡头横滑；`tests/logic.test.js` 覆盖三模型首尾等 5 个片位的卡面与碎片投影。同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+
+### 3. 已运行验证与真实结果
+改前触控用例报 `reading card covers the break`，390/320 任务和随记的 12 枚飞片中心可见数均为 0；中途横屏 `.paper-head` 溢出已修复。最终 `npm run verify` 退出 0，108/108 单测、1690 模块、15 组生产浏览器检查通过，仅换行提示；日志 `.work/mobile-break-verify.log`。隔离 Edge `.work/mobile-break.mjs` 测过 320、390、430、568、667、768、844 宽的手机及平板视口，含明暗、减少动态及安全区。抽查展开帧均有 12 枚飞片中心露出，去除飞片的同帧像素对照有差异，触摸换卡通过。未验真机与人工观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。当前 `master` 跟踪 `origin/master`，已有 22 个文件修改和未跟踪的 `tests/metal.mjs`。本次写交接仅核对工作树、验证日志和演示文件，未重跑套件。
+2. 在手机视口打开 `http://127.0.0.1:4317/?demo=1#tasks`，只在服务离线时运行 `npm run dev`。点卡头固定，点露出的模型换卡，横滑翻页，再转屏检查正文与按钮。可查看 `.work/mobile-break-compare.png`（左旧右新）、`.work/mobile-break-390.webm`（17.833 秒，10 个解码画面均不同）和 `.work/phone-844x390-tasks.png`。如需复现：`node .work/mobile-break.mjs review 390x844 320x640x34x1x1 844x390`。
+3. 无待补的自动化回归。若新会话仅要求继续，先确认演示可用，再等用户体验反馈或选择⑤ 动态反光、⑥ 专注叶轮；两项均未授权。下方旧记录中「手机断口被遮住」是④改前状态。
+
+### 5. 关键约束与已排雷结论
+按断口整体移轴，不能只搬动飞片；换卡时保留分区。实体手机软键盘、横屏浏览器地址栏及实际安全区尚待体验。仅本机监听、演示隔离；保留既有工作树和未跟踪的 `tests/metal.mjs`，未提交、推送或部署。
+
+## 2026-12-29 阅读悬停预览、碎片避让与换卡镜头（上版，完整验证通过）
+
+### 1. 当前总目标与验收标准
+完成用户授权的 ①＋②＋③：任务环、账本和随记固定阅读时能预览并准确点选其他记录，飞片随鼠标避让和回弹，旧片归位时镜头平滑转向新目标；正文稳定，连点、翻页和减少动态可用。
+
+### 2. 已完成改动清单
+- `src/main.js` 的 `linkRow` 和 `src/style.css` 的 `#figure-preview` 复用底部读数栏显示目标编号、详情和首行，保留原记录、焦点和滚动位置。`src/scene.js` 的 `hit` 在换卡中忽略悬停、仍允许点击；阅读中指针距上次拾取小于 4 px 时沿用已抬起的预览片。
+- `src/engine/ribbon.js` 的 `hover/hit/update/scatterDebris/select/advancePickup`：目标片与邻片局部抬升、银光增强；12 枚飞片按各自浮动位置与鼠标距离避让、偏转、回弹，鼠标位于空隙时也生效。`src/engine/camera.js` 的 `createLens/lead` 用目标片的屏幕投影引导镜头，归位后释放，保留原手动取景。减少动态只留亮度和摘要。
+- `tests/logic.test.js` 新增 `openReader` 和三模型九项对照；`tests/browser.mjs` 的 `inspectModel` 检查底栏、正文与焦点、微动和实际点选。同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+
+### 3. 已运行验证与真实结果
+- 改前 9 项失败 `missing local lift`、`no repulsion in empty space near a fragment`、`camera came home instead of following the next pick`。补验发现 `reduced-motion hover moved the metal`，修正任务片宽度后 9 项通过。隔离 Edge 原坐标再移动时预览跳变 4/36，防抖后 0/36。
+- `npm run verify` 退出 0：105/105 单测、1690 模块构建、15 组生产浏览器回归和差异检查通过，日志 `.work/reader-links-verify.log`。`node .work/reader-links.mjs` 在 1440 深色、1000 浅色和 1440 深色减少动态下实测三页悬停、点选、连点与收回。最终录屏 `.work/reader-links.webm` 24.033 秒，10 个抽样时间点解码画面均不同，指针标记仅录屏使用。未测实体手机，待用户体验。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。`master` 已有未提交修改与未跟踪的 `tests/metal.mjs`，保留。本次未提交、推送或部署。
+2. ①＋②＋③ 已完成，无待补回归。体验 `http://127.0.0.1:4317/?demo=1#tasks`，仅服务离线时运行 `npm run dev`。点卡头固定，先在断口碎片间移动，再悬停另一条记录的金属片看底栏，点击换卡。对应截图 `.work/reader-links-{tasks,expenses,notes}.png`。
+3. 其余建议 ④ 手机构图、⑤ 动态反光、⑥ 专注叶轮尚未授权，后续按用户新反馈继续。
+
+### 5. 关键约束与已排雷结论
+鼠标锁定预览不能影响触屏直接拾取；飞片仍不参与射线检测，避让相对未受力的浮动位置计算，不能把上帧偏移再叠上去。保持 480 ms 点选归位与 240 ms 翻页回程、580 ms 展开、原有浮动速度和减少动态停绘。只监听本机，隔离演示，不动个人存档、参考库与 `AGENTS.md`。
+
+## 2026-12-29 模型与碎片保持初速、点模型换卡放慢归位（上版，完整验证通过）
+
+### 1. 当前总目标与验收标准
+任务环、账本和随记抽卡后，模型与碎片保持破碎初期的浮动速度和摆幅，正文固定；点模型另一片时，旧卡文字随原片淡出，旧片按直接收卡的速度归位，新卡再展开，连续点击以最后一次选择为准。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `update/splitFin/scatterDebris` 去掉速度和摆幅衰减，`driftAge` 从发射开始按帧间隔推进。`src/scene.js` 的 `render` 让 `ribbonTime` 在卡面展开后继续正常推进。
+- `src/engine/motion.js` 的 `createPickup` 和 `src/engine/ribbon.js` 的 `select/advancePickup/update` 区分点模型与翻页。点模型时旧卡归位从 240 ms 改成 480 ms；按键、按钮与横滑翻页仍用 240 ms。两种换卡均用 580 ms 抽新片。
+- `src/main.js` 的 `showCard/printCard/readyToRead` 和 `src/scene.js` 的 `render` 通过 `pendingRead.defer` 等旧文字淡出后才替换正文。`tests/logic.test.js` 覆盖三模型连续 13 个等长窗口的位移、换卡归位时间和旧文字淡出。同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+
+### 3. 已运行验证与真实结果
+- 改前三模型均复现 `background pace`，点模型换卡仅用 240 ms 归还旧片，报 `tasks: outgoing text vanished on pick`。两次 `npm run verify` 均退出 0；保持初速版 95/95，最终换卡版 **96/96 单测、1690 模块构建、15 组浏览器回归全部通过**，含手机归位和减少动态。日志 `.work/drift-constant-verify.log`、`.work/pick-switch-verify.log`。
+- `node .work/drift-constant.mjs`：隔离 Edge 桌面每页采 212 帧，对比开卡后 0.35～1.05 秒与 4.35～6.35 秒，模型和飞片均持续运动，正文位置固定，收卡无残留。
+- `node .work/pick-switch.mjs`：实点任务环、账本、随记，旧片分别在 487、488、491 ms 后归位，旧文字淡出后才替换，连点记录正确。生产预览补测换卡中 Esc、普通与减少动态下的点选、焦点、方向键通过。未测实体手机，待用户体验反馈。本次更新交接仅核对源码、日志和录像文件，未重复跑套件。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。当前 `master` 跟踪 `origin/master`，已有多处未提交修改，`tests/metal.mjs` 尚未跟踪，保留现状。本轮未提交、推送或部署。
+2. 以上两项本地验收完成，无待补全套。预览 `http://127.0.0.1:4317/?demo=1#tasks`，仅当服务离线时运行 `npm run dev`。打开卡片停留 6 秒，再点正文之外的另一枚金属片，观察旧卡回程；可切到 `#expenses`、`#notes` 对照。
+3. 最新换卡录像 `.work/pick-switch.webm`（21.666 秒）；持续浮动录像 `.work/drift-constant.webm`（28.033 秒）。两段均已解码抽查 10 帧。后续按用户新反馈调整。
+
+### 5. 关键约束与已排雷结论
+- 点模型会传入明确的 `slot`，翻页不传。换卡时保持全宽，旧卡不可操作，新卡完全展开才交接焦点。按动画进度替换内容，避免固定延时造成连点串卡。
+- 保留分批飞出、围绕断口独立摆动和回收，减少动态及隐藏页面仍停绘。旧 `.work/drift-motion.mjs` 的位移上限只适用于减速版。下方的减速、2.9 秒停绘及换槽统一 240 ms 均为历史记录。
+- 仅本机监听，使用隔离演示，不动个人存档、只读参考库或 `AGENTS.md`。
+
+## 2026-12-29 放大后模型与碎片持续轻浮（上版，减速已取消）
+
+### 1. 当前总目标与验收标准
+用户要求放大后模型与碎片一直轻微运动，避免模型先停；阅读正文固定，拖动、回弹、归位正常，减少动态时仍停绘。覆盖历史「2.9 秒后停绘」。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `update`：发射后 `driftAge` 持续推进，速度与幅度渐降到 40% 和 30%。手动放大和抽卡时沿环轨、螺旋同组、档案同排轻微起伏与侧转，在镜头变换和抽片前带动断口。`src/scene.js` 的 `render` 让原有自转随 `face` 渐缓，普通阅读持续绘制。
+- `tests/logic.test.js` 检查持续运动、正文稳定、同相位拖动对照和减少动态。`tests/gestures.mjs` 验证开启 3.4 秒后持续绘制及减少动态停绘；`tests/browser.mjs` 的 `inspectModel` 用文档坐标核对手机归位，手势与截图用复位后的视口坐标。同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+
+### 3. 已运行验证与真实结果
+- 改前四项用例失败（`reader stopped after the launch` 等），改后 9 项定向测试通过。`node .work/drift-motion.mjs` 通过，桌面三模型打开 4.2 秒后各采 2.2 秒 73 帧，模型中心位移最大 4.18～5.42 px，飞片 8.78～9.66 px，正文变换始终唯一；手动放大也有变化。录像 `.work/drift-motion.webm`，未测真机。
+- 两次 `npm run verify` 单测 95/95、构建 1690 模块通过。第一次 `tests/browser.mjs:321` 手机 `y:72` 对 `107`，复现为 `scrollY:35`，文档位置始终 107，修正用例后该组通过。第二次在 `tests/gestures.mjs` 报 `reduced-motion reading: 102 unexpected draws`，因演示偏好仅在 `src/main.js` 启动时读取。补 `page.reload()` 后单跑开发服务 `gestures(browser,'http://127.0.0.1:4317/')` 通过。最终测试调整后尚未重跑完整生产验证。
+
+### 4. 未完成事项与下一步第一条指令
+`npm run verify`。上次已修复两处用例并定向通过，需补最终全套；如通过，更新本节后等用户体验反馈。演示 `http://127.0.0.1:4317/?demo=1#tasks`。
+
+### 5. 关键约束与已排雷结论
+仅本机监听，隔离演示，保留个人存档、参考库和当前工作树。旧 `.work/broken-check.mjs` 要求背景完全不动，已不适合验收持续轻浮。保留减少动态、隐藏页面及专注待机的停绘，保留上一节完成的切面、端部短标记与透明排序。未提交、推送或部署。
+
+## 2026-12-29 碎片切面与竖向暗纹复查（上版，完整 verify 通过）
+
+### 1. 当前总目标与验收标准
+邻片与飞片有真实的不等边切面，三边、四边底收成四面体、五面体；去掉片内暗带及贯穿片面的嵌条，保留抽卡、排序、拾取、归位和停绘。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `createRibbon/splitFin/scatterDebris/update`：新增 `fracture` 和 `polyShape` 实例属性。邻片按实例选择 3/4/5/6 边轮廓，三边块沿 z 深度收尖，端点缺口、厚度、面深、翻转和位置均独立变化。12 枚飞片也使用不同多面体轮廓。
+- 续查 `src/engine/surface.js` 的 `brushedMetal/corner`：不再仅向内挤压盒角。复用非索引几何，按边构造底面、侧面和可选的顶面，按实际切面算反光，内部三角缝不提亮。去掉 `shoulder` 压暗和增厚。`src/engine/ribbon.js` 的 `scatterDebris/update` 让头两枚宽片用五、六边底，两处嵌条缩为边角短标记。
+- `tests/logic.test.js` 覆盖厚度、轮廓属性与嵌条范围；原先三项按斜切盒估面积的单测迁至新增 `tests/metal.mjs` 的 `metalChecks`，通过 `tests/browser.mjs` 注册，实绘三模型九组投影、三角底面填充率及平片亮度。`docs/OBSERVATORY.md` 同步。未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+- `.work/poly-probe.mjs` 改前报 `three-sided cuts still have four corners`，三角底面占外接矩形 87%～95%，改后约 46%～50%，12 枚正投影均与边数一致；单片中央至倒角前绿色通道列均值差 21→0。`.work/poly-area.mjs` 曾报 `tasks no broad cuts at 24`、`through-going metal stripe`，调整后九组通过。嵌条用例改前 `tasks inlay crosses the flat`，改后通过。
+- `node .work/broken-check.mjs 1440 390 920 320` 三模型两主题 24 组通过，背景无误动、收回无残留。最终 `npm run verify` 退出 0，95/95 单测、1690 模块构建、15 组浏览器回归（含隔离的材质检查）通过；仅换行提示。日志 `.work/poly-final-verify.log`。
+- 未验真机及用户主观美术观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本次实现与回归完成，等体验反馈。`http://127.0.0.1:4317/?demo=1#tasks`；`.work/poly-compare.png` 为三角底面改前后，`.work/poly-detail.png` 为三模型明暗近景。手机任务环断口在抽出时可见，展开后被正文遮住。
+
+### 5. 关键约束与已排雷结论
+`fracture`/`polyShape` 是共享几何上的实例属性，不能另开碎片网格或拾取路径；透明片仍按实例中心深度排序。不能把 `vViewPosition` 或定向高频暗带重新混入材质，也不能全局打开透明材质深度写入。保留演示隔离、仅本机监听、`poses/order` 逻辑槽位和 2.9 秒停绘。
+
+## 2026-12-29 邻片实体分块与飞片同材质（最新，本地回归通过）
+
+### 1. 当前总目标与验收标准
+用户反馈「现在基本上是裂纹，我想看到金属片裂成碎片，只不过程度不同；而且目前最碎片的材质与模型明显不同」。三模型邻片由近及远分成独立金属块，飞片与原片同材质，漂浮、横拖、归位和停绘正常。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `createRibbon/splitFin/scatterDebris/update/hit`：邻片每侧从近到远按 5、4、3、2 块拆分，每块有独立矩阵、错位、翻转与斜切面，原片与跨越缝隙的嵌条退出绘制；随记片身和顶边随分块变化。12 枚飞片继承来源色和阅读时的明暗系数，与分块、原片共用透明材质、倒角几何和排序流。`order` 保存各块来源，`slot === -1` 是飞片，跳过射线拾取。`poses` 仍保留 192 个逻辑槽，`debris` 按发射顺序。
+- `src/engine/surface.js` 的 `brushedMetal` 去掉旧裂纹遮罩及实体不透明分支，`slopes` 变形顶点并校正法线。`tests/logic.test.js` 适配同批绘制，覆盖分块数、体积、深度排序、首尾和归位。同步 `docs/EXPERIENCE.md`、`docs/OBSERVATORY.md`。保留此前工作树，未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+- 改前源码为透明裂缝及独立不透明飞片；首次测试接口草案 `r.slotForInstance is not a function`，最终改读实际 `order`。18 项定向用例通过，`npm run verify` 退出 0：93 项单测、1690 模块、14 组生产浏览器回归，只有换行提示。
+- `node .work/broken-check.mjs 1440 390 920 320` 在隔离 Edge 三模型两主题合计 24 组，同帧隐藏邻片分块对照，抽出或展开时均有可见差异，收回无残留。桌面首条任务的 8 片拆为 28 块。`node .work/broken-film.mjs` 与 `node .work/broken-film-decode.mjs` 桌面 25.566 秒、手机模拟 24.433 秒各 10 个解码画面有变化。近景合图最初 `EncodingError`，改用本地文件输入解码后两张合图各 6 个源截图成功。未验真机或用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本地实现和回归完成，待反馈。演示 `http://127.0.0.1:4317/?demo=1#tasks`，对照图 `.work/broken-compare-light.png` 和 `.work/broken-compare-dark.png` 上旧下新，录像 `.work/broken-film-1440.webm` 和 `.work/broken-film-390.webm`。
+
+### 5. 关键约束与已排雷结论
+旧 `.work/shard-depth.mjs`、`shard-meter.mjs`、`fracture-check.mjs` 依赖独立 `pickup-debris` 或旧透明裂纹，已不适用。现在按实例中心深度排序，不是逐像素排序；射线按分块未斜切的盒体近似命中，飞片不抢拾取。手机任务环的断口完全展开后仍被正文遮住。保留 2.9 秒停绘、原片回程、逻辑槽位、演示隔离和仅本机监听。下节为旧视觉方案，不能再用裂纹替代实体分块。
+
+## 2026-12-29 碎片悬浮与邻片渐弱破裂（旧版，仅供对照）
+
+### 1. 当前总目标与验收标准
+任务环、账本、随记抽卡时，大小碎片在断口附近各自轻浮，留在模型上的邻片由近及远从崩口过渡到细裂缝。横拖、翻页、收卡和减少动态正常，静止后停绘。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `scatterDebris/update` 按片长错开浮动与摆角，发射起约 2.9 秒停稳；`cutNeighbor` 排除卡面与六枚边签，按环轨、螺旋同链或横档、档案同列两侧各取最多四片，随离轨进度依次张开并反向复合，横拖略微扩大。`src/scene.js` 的 `render` 在卡面完全展开时暂停背景自转和波动。
+- `src/engine/surface.js` 的 `fractureLine/brushedMetal/trimMetal` 用局部坐标形成楔形缺口、锯齿主裂缝、短分叉和亮暗边。实例 `fracture` 随 `order` 上传，片脊、亮顶边和片身共用。`tests/logic.test.js` 新增 6 个用例，同步 `docs/EXPERIENCE.md`、`docs/OBSERVATORY.md`。仅参考网上悬挂碎片与金属断裂形态，无外部贴图或依赖。保留既有工作树，未提交或部署。
+
+### 3. 已运行验证与真实结果
+- 改前 6 项定向用例失败 `fragments stopped on landing`、`no fracture on the metal`。最终 `npm run verify` 退出 0，93 项单测、1690 模块构建和 14 组生产浏览器检查通过，仅换行提示。
+- `node .work/shard-depth.mjs` 三模型前后遮挡通过。`node .work/fracture-check.mjs 1440 390 920 320` 隔离 Edge 三页明暗共 24 组同帧开关裂纹对照，扣除卡面后均在抽出或展开阶段测到差异，停留时碎片有位移，收回后无裂纹。`node .work/fracture-scenes.mjs 1440 390 920 320` 发射、拖动取消、停绘、正反翻页、收回及减少动态通过。`node .work/fracture-film.mjs` 与 `node .work/fracture-film-decode.mjs` 桌面 26.133 秒、手机模拟 24.966 秒各 10 个时间点有变化。未验真机及用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。功能已完成，待体验反馈。演示 `http://127.0.0.1:4317/?demo=1#tasks`，近景 `.work/fracture-detail.png`，录屏 `.work/fracture-film-1440.webm`、`.work/fracture-film-390.webm`。下节为改前对照。
+
+### 5. 关键约束与已排雷结论
+窄屏任务环断口在正文背后，抽出与归还可见。旧 `.work/shard-scenes.mjs` 的停绘等待期短于悬浮时长，用 `fracture-scenes.mjs`。保留局部坐标、原片回程、透明排序、拾取隔离和停绘；仅在本机独立演示上下文验收，不动个人存档和只读参考目录。
+
+## 2026-12-29 碎片大小分层与邻片联动加强（本地验收通过）
+
+### 1. 当前总目标与验收标准
+用户反馈「碎片现在都太细碎了，大碎片和小碎片呢，另外加强与附近金属片的联动」。任务环、账本、随记的宽片、中片、细屑大小与飞行节奏能区分，邻片依次抬起、跟随横拖并回弹，不影响遮挡、阅读、换片、归位和停绘。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `createRibbon/shardLayout/scatterDebris` 将细尖四面体改为同一批带倒角的不规则五边形金属片，3 块宽片先出、慢转，4 块中片接续、5 枚小屑向外散开；增大边缘内收距离。`update` 以离轨进度和局部距离带动邻片依次抬起、侧倾、反光，增强固定和拖卡时的牵引，共用原有弹簧。此前 `surface.js` 的实体深度与透明镀膜保留。
+- `tests/logic.test.js` 增加三模型投影面积检查与近中远牵引断言，更新 `docs/EXPERIENCE.md`、`docs/OBSERVATORY.md`。保留此前全部工作树修改，未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+- 改前 6 个定向用例失败：`no broad cuts at 24`、`weak local pull`。同一 1440×800 取景，24 号槽三模型原先最大投影约 72～77 平方像素。改后 `node .work/flake-size.mjs` 对 24、96、165 号槽采样，各有至少两块超过 300 平方像素和四枚小于 55 平方像素；扣除镜头转动，横拖强度 ±0.6 时，邻片位移由 7.66～9.02 增至 16.54～19.48 px，中段 6.01～8.12 px。几何投影不等同于遮挡后可见面积。
+- `node .work/shard-depth.mjs` 三模型前后镀膜对照通过。`node .work/shard-scenes.mjs 390 320 920 1440` 隔离 Edge 三页两主题 24 组发射可见、取消、停绘、换页、反向与回收通过，另测减少动态。`npm run verify` 退出 0，87 项单测、1690 模块、14 组生产浏览器回归通过，仅换行提示。`node .work/shard-scale.mjs` 和 `node .work/shard-scale-decode.mjs` 通过，桌面 21.7 秒、手机模拟 20.033 秒各抽查 10 个不同画面。未验真机或用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本次开发及本地验收完成，等用户反馈。演示 `http://127.0.0.1:4317/?demo=1#tasks`，新录屏 `.work/shard-scale-1440.webm`、`.work/shard-scale-390.webm`。下节 `shard-link-*` 是改前对照。
+
+### 5. 关键约束与已排雷结论
+手机任务环断口在阅读卡正后方，完全展开后碎片自然被遮，抽出和收回阶段可见。保留局部坐标、单栏偏移、原片回程、逻辑槽位与透明排序、碎片不参与拾取及停绘。旧 `shard-pixels.mjs` 还依赖四面体顶点数，不适用于新版，使用 `shard-scenes.mjs`。保留演示隔离、只读参考目录和本机监听，未授权发布。
+
+## 2026-12-29 碎片与模型的遮挡和交互联动（本地验收通过）
+
+### 1. 当前总目标与验收标准
+任务环、账本和随记的碎片随原片转向，能与片身前后穿插；固定、横拖、回弹和收卡时与邻片、边签联动，不挡正文、不抢拾取，静止后停绘。
+
+### 2. 已完成改动清单
+- `src/engine/surface.js` 的 `brushedMetal` 增加实体选项。`src/engine/ribbon.js` 只让碎片以实体金属写入深度，片身、片脊保留原透明排序。`scatterDebris` 按离轨前的局部轴和法线散射，保留边缘内收和单栏偏移。`catchLight/slotDistance/update` 复用边签扣合、离轨和横拖弹簧，近处牵引更强，收卡中断时连续退回。
+- `tests/logic.test.js` 覆盖镜头转向、局部牵引、复位停绘及扣合中断；同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。保留原有工作树，未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+- 改前 `node .work/shard-depth.mjs` 交换片身和碎片深度，三模型重叠区域变化像素均为 0；修复后前方碎片与独立渲染一致，后方碎片符合镀膜混色。定向用例复现 `fragments only followed the camera`、`pinning a preview left the fragments motionless` 和 `closing mid-catch snapped the fragments back`，均已修复。
+- `node .work/shard-scenes.mjs 1440 390 920 320` 在隔离 Edge 对三页两主题共 24 组验证可见发射、拖动取消、停绘、正反翻页和收回，另测减少动态，均通过。手机任务环读卡后碎片被正文自然遮住。随后补了扣合中断修复，最终 `npm run verify` 退出 0：84 项单测、1690 模块、14 组生产浏览器回归通过，仅 LF/CRLF 提示。`node .work/shard-record.mjs`、`node .work/shard-decode.mjs` 通过，桌面和模拟触屏各解码 10 帧不同画面。未验实体设备或用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本次实现已完成，待用户体验反馈。演示 `http://127.0.0.1:4317/?demo=1#tasks`；点开卡片，按住卡头左右拖动。录屏 `.work/shard-link-1440.webm`、`.work/shard-link-390.webm`，旧版对照 `.work/period-shards.webm`。
+
+### 5. 关键约束与已排雷结论
+旧 `.work/shard-pixels.mjs` 只采样碎片绘制前后，无法反映后绘制的半透明片身；使用 `.work/shard-scenes.mjs` 和 `.work/shard-meter.mjs` 对比同帧正常、无碎片、全前和全后的最终画面。不要全局开启透明材质深度写入、重复镜头变换或新增碎片拾取。保留演示隔离、只读参考库和本机监听。下方为历史。
+
+## 2026-12-29 碎片与模型的遮挡和交互联动（原始反馈）
+
+### 1. 当前总目标与验收标准
+用户最新反馈：「感觉碎片和模型不在一个图层，而且缺乏交互联动」。在任务环、账本、随记上，让碎片像从实际金属片上分离：近处片身能遮住后方碎片，前方碎片能越过片身，视角变化时相对位置与朝向可信；抽出、固定、拖动阅读卡、松手回弹与收回时有局部、可逆的响应，静止后停绘，不遮正文、不抢拾取。
+
+### 2. 已完成改动清单
+本次反馈仅更新 `HANDOFF.md`，还没有改应用代码或测试。上一轮周期栏修复、12 枚碎片及已通过的回归见下节。保留当前未提交工作。
+
+### 3. 已运行验证与真实结果
+新反馈尚未跑遮挡或交互验证。已从本会话读过的源码定位到 `src/engine/ribbon.js`：`debris.renderOrder = 4`，`files.renderOrder = -1`，`plates` 的透明排序只含模型片，`src/engine/surface.js` 的 `brushedMetal()` 禁用深度写入。碎片虽共用材质，却在透明片之后整批绘制；`scatterDebris` 的 `slerp(flat, travel)` 到终点会丢掉原片朝向，且当前轨迹主要由 `flight` 驱动。以上是代码观察，尚未用遮挡对照帧确认。旧版像素测试只证明可见，不证明前后关系。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。读 `src/engine/ribbon.js` 的 `batch/scatterDebris/update/hit`、`src/engine/surface.js`、`src/engine/camera.js` 的 `createLens`、`src/main.js` 的阅读卡拖动和 `src/scene.js` 的指针路径，基于 `tests/logic.test.js` 与 `.work/shard-pixels.mjs` 先复现前后遮挡不变、交互时碎片相对断口无响应。
+2. 先解决深度与局部空间：比较同一断口前后穿插时的真实像素，兼顾原半透明镀膜和排序；用原片的局部轴和法线决定散射和最终姿态。再优先复用已有 `pull/tug`、`latchAge` 和取片进度，让碎片与附近片、边签有方向一致、距离衰减的牵引和回弹。用户未指定手势；这是建议实现方向，不是要新增独立点击入口。
+3. 运行 `npm run verify`，用隔离 Edge 在 1440/920/390/320 检查三模型明暗、拖动取消、反向、翻页、回收和减少动态，留可对比录屏。入口 `http://127.0.0.1:4317/?demo=1#tasks`；`.work/period-shards.webm` 是改前基线，另存新录屏。
+
+### 5. 关键约束与已排雷结论
+仅换同款材质已试过，不能解决透明排序；不要简单全局打开透明材质深度写入或只改排序常数。`fin` 在离轨前已过镜头变换，不能重复套 `lens.apply`，单栏 `shift` 只加一次。保留业务 `poses/order` 映射、碎片不抢命中、边缘内收、周期栏延迟首帧和侧卡接续。保留演示隔离、只读参考库和个人存档，未授权发布。
+
+## 2026-12-29 抽卡周期栏闪跳与断口碎片
+
+1. **当前总目标与验收标准**：点卡后周期栏从右侧原位一次滑上顶部，不先闪到终点；三种模型的碎片从实际断口分批发射，回程连续，窄屏可见且不影响阅读、拾取及停绘。
+2. **已完成改动清单**：`src/scene.js` 的 `dockControls` 用 `fill: 'backwards'` 保持延迟期首帧；`src/main.js` 的 `selectCard` 仅从模型取片时主动定位桌面列表，避免点击半露卡头带动周期栏。`src/engine/ribbon.js` 的 `batch/scatterDebris/update` 复用金属材质，12 片分大小、倾角、飞行节奏与银光，跟随当前片位和单栏偏移，近边缘向内散开，收卡或换片时按离轨进度回拢。更新 `tests/periods.mjs`、`tests/logic.test.js`、`docs/EXPERIENCE.md` 和 `docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：改前复现 `period bar jumped back towards the sidebar: 370 → 1128.80224609375`、半露卡头触发滚动 `102 !== 64`、`all fragments popped in together`、手机账本只有 2 片入画。最终 `npm run verify` 退出 0（81 项单测、1690 模块、14 组生产浏览器检查）。`.work/shard-film.mjs` 的 1440/920 三页共 6 组等待期位置尺寸偏差 0，快速收回和焦点通过。`.work/shard-pixels.mjs` 在 390/320 模拟触屏三页均检出可见发射，读卡后卡面自然遮住部分碎片。未验真机和主观观感，未提交、部署。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本次本地验收完成，待反馈。体验 `http://127.0.0.1:4317/?demo=1#tasks`，录屏 `.work/period-shards.webm`（14.333 秒，10 个不同时间点解码通过）。
+5. **关键约束与已排雷结论**：不要给周期栏父容器加变换；半露卡头用实际坐标点击，避免自动化工具提前滚动。断口使用 `lens.apply` 后、离轨前的 `fin.position`，横向平移只加一次。碎片不参与拾取，不另开时钟。保留已有工作树、演示隔离、只读参考库及本机监听。下文为历史。
+
+## 2026-12-29 抽卡断口碎片散落与发射动效
+
+### 1. 当前总目标与验收标准
+三种可抽卡模型在卡片离轨后，实际断口中心周围出现分散的金属碎片；碎片按片序从断口错峰飞出，带轻微弧线和旋转，最终散落在断口周围，收卡时消失，不遮挡阅读卡、不改变拾取和回位。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js`：新增 8 个 `pickup-debris` 三角金属实例；`pickupSource/pickupRotation` 每帧记录实际抽出片离轨前的镜头后位置，避免零点和重复镜头变换造成偏移；`shardLayout` 使用屏幕平面方向分散到断口周围；按 `flight` 和片序计算 `launch`，加入错峰发射、弧线、旋转和尺寸增长。碎片仅为视觉层，`hit()` 仍只拾取 `plates/files`。
+- `tests/logic.test.js`：覆盖碎片打开时可见、非零断口位置、发射阶段发生位移、收卡后隐藏。
+- 未提交、未部署；保留工作树中的此前修改。
+
+### 3. 已运行验证与真实结果
+- `npm test`：79/79 通过，含碎片发射位移断言。
+- `npm run build`：1690 个模块构建通过。
+- `node .work/debris-check.mjs`：Edge 1440×900 抽卡打开、截图和控制台错误检查通过，结果 `errors: []`、`data-card: open`。
+- `git diff --check -- src/engine/ribbon.js tests/logic.test.js`：仅有现有 LF/CRLF 换行提示。
+- 最新碎片布局调整后未再次运行完整 `npm run verify`；此前完整回归已通过。
+
+### 4. 未完成事项与下一步第一条指令
+先执行 `git status --short --branch --untracked-files=all`，再打开 `http://127.0.0.1:4317/?demo=1#tasks` 检查断口碎片的散落范围、错峰发射和收卡清理；若继续微调，优先只改 `shardLayout`、`launch` 时间和碎片尺寸，不改抽卡主轨迹。演示截图为 `.work/debris-reading.png`。
+
+### 5. 关键约束与已排雷结论
+碎片中心必须使用实际抽出片的断口坐标；不要再次对 `pickupSource` 叠加 `lens.apply`，否则会整体偏到右下。碎片不可进入射线拾取；减少动态时直接落到最终散落位置。专注叶轮没有抽卡侧卡，手机和已有阅读卡接续逻辑保持不变。仅在演示隔离上下文验证，不碰个人存档、只读参考仓库或发布配置。
+
+## 2026-12-29 三模型侧卡接续展开（最新）
+
+### 1. 当前总目标与验收标准
+桌面任务环、账本双螺旋、随记矩阵取片后，原位置的侧卡带着编号和内容放大为阅读卡，直接收回时反向归位，操作焦点与原记录一致。
+
+### 2. 已完成改动清单
+- `src/scene.js` 的 `startTransfer/clearTransfer/select/render`：捕获当前侧卡在视口的实际位置与宽高；原行留在滚动区占位，临时卡面 `inert`，首帧即写好位置；按 `reading.face/print` 展开、显字和回程。切页、换记录、重排或调整窗口时释放。
+- `src/engine/ribbon.js` 的 `update`：离轨后金属片与侧卡对齐，跟随同一进度展开转正。`src/style.css` 的 `.transfer-face/.slip.transferring` 共用侧卡样式，取代上节任务固定等 460 ms 的做法。`tests/periods.mjs` 的 `checkPeriodDock` 增加首帧与双向展开检查。未提交、部署。
+
+### 3. 已运行验证与真实结果
+改前独立复现 `side card never became the reading surface`。初次综合定向测试首页 `assert.ok(Math.abs(await thumb() - 2) < .01)` 失败，后续通过。主体改完 `npm run verify` 退出 0：79 单测、1690 模块、14 组生产浏览器回归。录制发现首帧 x=-90.125 而非 20，旧录制遇开发页重载 `anim is not defined`。修复首帧后 `npm run build`、开发版 `periodMotion`、独立 Edge 1440×900 三模型左右共六次展开、直接收回、编号、焦点与清理检查通过；首帧 x 均为 20 / 1128.8125，与来源一致。`git diff --check` 仅换行提示。最后首帧修正未再跑全站生产套件，未验真机及用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。当前功能已本地实现，演示 `http://127.0.0.1:4317/?demo=1#tasks`，新录屏 `.work/sidecard-final.webm`。若仅要求继续，运行 `npm run verify` 补最后首帧修改后的全套生产回归，再依用户观感调整。`docs/OBSERVATORY.md` 和 `docs/EXPERIENCE.md` 的任务行停留 460 ms 仍是上一版时序。
+
+### 5. 关键约束与已排雷结论
+专注叶轮没有可抽取侧卡。仅桌面全景首次固定抽卡做接续；翻页、已打开的随记悬停预览再固定、手机、手动近景与减少动态保留原逻辑。原滚动列表不平移，临时卡面不得接管焦点或操作。仅在隔离演示上下文验证，保留全部原有修改和只读参考仓库。
+
+## 2026-12-29 周期栏放慢与任务环按行取片
+
+1. **目标与验收**：周期栏往返放慢；桌面环片先到任务行同侧外弯，再展开至居中阅读，收回、翻页和手机可用。
+2. **改动**：`src/main.js` 的 `selectCard` 先定位来源行；`src/scene.js` 的 `select/render/dockControls` 测量实际侧别和高度，单栏分段居中，周期栏 600 ms、反向接续 360 ms。`src/engine/camera.js` 的 `pickupZoom`、`src/engine/ribbon.js` 的 `taskBend/advancePickup/update` 按短弧送片，换页保留旧片回程路径。`src/style.css` 选中任务停留 460 ms。同步 `tests/logic.test.js`、`tests/periods.mjs`、`docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。
+3. **验证**：改前 `period bar moved too quickly`、`picked up at x=-0.04835934564471245 instead of the left bend`。最终 `npm run verify` 退出 0，79 项单测、1690 模块、14 组浏览器回归通过，仅换行提示。`.work/bend-paths.mjs` 四档 768 条路径无错侧或越界，`.work/task-bend.mjs` 复核 1440/920，录屏解码 10 帧不同。未验真机或用户观感。
+4. **下一步**：`git status --short --branch --untracked-files=all`；待用户反馈。`http://127.0.0.1:4317/?demo=1#tasks`，录屏 `.work/task-bend-1440.webm`。
+5. **约束**：Rhine 固定左弯，本站按行选侧。901～1119 px 均从右侧抽出，手机与手动近景保留原路径。保留演示隔离和已有修改，未提交或部署。
+
+## 2026-12-29 周期栏双向移动、随记检索与选中反馈
+
+### 1. 当前总目标与验收标准
+桌面抽卡或放大时，原周期控件从右栏移动到顶部、复位时返回；随记检索来源与页面导航有明确区别，固定选中时模型有短促反馈，翻页、焦点、窄屏和减少动态正常。
+
+### 2. 已完成改动清单
+- `src/scene.js` 的 `dockControls/stopDocking/render`、`src/style.css`：按实际布局展开和收回原按钮，400 ms 内保持列表占位；中途反向从当前位置接续。`src/main.js` 的 `revealRow/readyToRead/selectCard` 避免将回程列表横向滚走。
+- `src/ui.js` 的 `panelShell`、`src/main.js` 的 `change` 事件与 `src/style.css`：原来的随记、任务、专注是档案来源，改为搜索框左侧的下拉选择，默认随记，保留跨类型检索与只读专注历史。
+- `src/engine/ribbon.js` 的 `update` 接收 `pinned`，固定时六枚边签依次扣合，模型两侧随银光轻弹，正文原位。补 `tests/periods.mjs`、`tests/logic.test.js`、`README.md` 和 `docs/OBSERVATORY.md`。保留原工作树，未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+改前复现 `period controls jumped or were clipped moving to the top`、`pinning a preview left the metal tabs motionless`（0/6）。中途发现画布截获点击及归还焦点使右栏横滚 198 px，已修复。最终 `npm run verify` 退出 0：78 项单测、1690 模块、14 组生产浏览器回归；`git diff --check` 仅换行提示。`.work/pickup-check.mjs` 1728 条路径无裁边或翻面，`.work/gutter-check.mjs` 42 组通过。独立 Edge 1440/920/390/320 验收，920 账本原报 44 帧未命中，核实均已退至页头后，按可见区域复测通过。两段视频各解码 10 帧不同画面。未验真机或用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本次完成，待体验反馈。`http://127.0.0.1:4317/?demo=1#tasks`；录屏 `.work/period-dock-1440.webm`、`.work/period-dock-390.webm`。
+
+### 5. 关键约束与已排雷结论
+不要给 `.panel-controls` 加整体变换，否则返回时固定定位会受滚动区裁切。随记停留预览和固定点击分开；翻页不重播周期栏转场。900 px 及以下保留原上下布局。仅在隔离上下文测试，不碰个人存档、参考仓库或发布配置。
+
+## 2026-12-29 抽卡、两翼避让与点击动效
+
+### 1. 当前总目标与验收标准
+对照 Rhine 的取片、侧栏和点击反馈，三种可抽卡模型有各自的取片动作，来源行可辨认，收放不挡模型、不闪旧内容，连续翻页、键盘、手机与减少动态可用。
+
+### 2. 已完成改动清单
+- `src/engine/motion.js` 的 `createPickup` 分开送片和离轨时间；`src/engine/ribbon.js` 的 `advancePickup/update` 按到交叉点的距离送片（任务 700～880 ms），账本沿轴错开（760 ms），随记沿槽抬起（820 ms）。按下提亮、抽片局部传光、边签错时、文字随原片淡出。
+- `src/scene.js` 的 `staggerRails/render`、`src/style.css`：两列从来源行高度向外侧转，选中行延迟 110 ms，手动放大按中线；卡头压下、编号回弹、引线端点收拢，标题与字段跟随卡面分层显现。`src/main.js` 的 `showCard/selectCard/ejectCard/readyToRead/linkRow` 保留失去交互的回程卡面，防止鼠标经过时取消焦点归还。
+- 补充 `tests/logic.test.js`、`tests/browser.mjs`、`docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`。保留此前未提交改动；未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+旧版复现 `near and far extractions have the same rhythm`、`reading face vanished before the sheet began returning`。收卡途中移动鼠标一度停在 `CANVAS`，修复后回到当前记录按钮。最终 `npm run verify` 退出 0：77 项单测、1690 模块构建、14 组生产界面回归，`git diff --check` 仅换行提示。`.work/pickup-check.mjs` 1728 条路径无裁边或翻面，`gutter-check.mjs` 42 组无遮挡，`ink-check.mjs` 48 组无裁边和标记重叠，`rack-highlight.mjs capture` 两档两主题未检出橙黄。两段录屏各解码 10 个不同画面，未验真机及用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本次完成，待体验反馈。入口 `http://127.0.0.1:4317/?demo=1#tasks`；录屏 `.work/retrieval-1440.webm`、`.work/retrieval-390.webm`。上一节待补的最终材质版生产回归已覆盖。
+
+### 5. 关键约束与已排雷结论
+Rhine `585ddda` 左索引保留、右档案让位；本站阅读居中，两翼均需退让。保留滚动容器原位、随记预览触发行、手动缩放和演示隔离。收回时 `inert` 不等于悬停预览，`returning` 期间不能清掉待恢复的焦点。只读参考目录，不碰用户存档。
+
+## 2026-12-29 会话交接 · 192 片矩阵、金属材质与选中色
+
+### 1. 当前总目标与验收标准
+四个业务模型共用 192 片，随记为 6 列 × 32 排的斜俯视金属矩阵，片身与片脊和其他模型材质、配色一致，亮顶边跟随慢波峰、片间有暗缝，悬停与抽卡不泛黄，明暗主题下的拾取、引线与回位正确。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `count/createFold/update`：四模型统一 192 片，档案按 32 排居中、排距 0.20，波峰约 15 秒往返；任务环保留双孔，账本 64 组三片及 64 节预算，专注保留 12 根长刻度。`src/engine/motion.js` 的 `createSignals/hourAt` 和 `src/scene.js` 的 `hoverRotor` 共用每小时 8 片的归档与悬停映射。
+- 用户反馈「矩阵被选中时呈现黄色很不好看」「矩阵的模型材质和颜色改成和其他模型一致」。`src/engine/ribbon.js` 的 `createRibbon/update` 移除 `archiveFiles` 的独立蓝灰渐变片身，复用 `plates.material`、`plates.geometry` 及按深度排序的 `ledgerLight`；共用 `steel/graphite/zinc/silver` 色值，邻片银灰，选中片和细线银白。其他模型色值不变，`src/engine/surface.js` 未改。
+- `tests/logic.test.js`、`tests/journey.mjs` 扩至全部片位和 193 条长档案；同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`、`docs/FUSION.md`。`.work/` 中的验收脚本和截图仅留本机。
+- `master` 当前为 `4d57f1f`，版本仍为 `0.2.1`。工作树还包含此前的导航去重和其他文档修改：`README.md`、`index.html`、`src/main.js`、`src/ui.js`、`src/style.css`、`tests/browser.mjs`、`tests/growth.mjs`、`tests/periods.mjs`、`docs/DEPLOY.md`、`docs/Rysta网站部署_成果总结_20261229.md`。保留现有修改，本轮未提交、推送或部署。
+
+### 3. 已运行验证与真实结果
+- 192 片版在最终材质调整前运行 `npm run verify` 退出 0，含 76 项单测、构建、14 组生产浏览器回归；48 组取景和 1728 条抽卡路径通过，详情见下节。
+- 改前复现 `AssertionError [ERR_ASSERTION]: archive plate has its own unlit material`，浅色桌面悬停、抬起分别检出 796、2962 个橙黄像素。最终版片脊和片身均为同一 `MeshPhysicalMaterial`，共享倒角几何与反射属性。`npm test` 76/76、`npm run build` 1690 模块通过，`git diff --check -- src/engine/ribbon.js` 仅换行提示。
+- 最终版 `node .work/rack-highlight.mjs metal` 桌面与触屏模拟明暗采样均为 0 个橙黄像素；`node .work/rack-192.mjs` 在 1440/390/320 明暗共 54 个相位及末排抽卡回位通过，短时约 33 FPS。仍未在最终换材质后重跑全站生产浏览器套件，未验真机或用户主观观感。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。上面的实现已完成。若仅要求继续，先用 `npm run verify` 补最终材质版生产回归；若有新反馈，优先按反馈处理。
+2. 本机预览 `http://127.0.0.1:4317/?demo=1#notes`，仅在服务离线时启动 `npm run dev`。最新截图 `.work/rack-192-{1440,390,320}-{light,dark}.png`、同名前缀 `-open.png` 和 `.work/rack-metal-{light,dark}-hover.png`。`rack-before-*`、`rack-silver-*` 均是换材质前的图。
+3. 等用户反馈后再做视觉微调；本次「写handoff」不包含发布或版本升级。
+
+### 5. 关键约束与已排雷结论
+片身与片脊按同一 `order` 上传，业务拾取、引线使用逻辑 `poses`；优先拾取片脊，再拾取片身。手机收卡会滚回列表，用文档坐标比较回位。不要恢复黄染或独立无光照片身。保留 `AGENTS.md`、只读参考库和原有工作树，测试用隔离浏览器与演示数据，不碰个人存档，不开放局域网。以下均为历史。
+
+## 2026-12-29 四模型统一 192 片（本地验收通过）
+
+### 1. 当前总目标与验收标准
+四种形态共用 192 片，随记 6×32 斜俯视、亮顶边随波峰缓慢往返且留暗缝，切页、拾取、抽卡、计时和账本映射正确。
+
+### 2. 已完成改动清单
+- `src/engine/ribbon.js` 的 `count/createFold/update/hoverRotor`：按 32 排居中，排距 0.20，按模型纵深计算波峰；调整片厚及任务环标记，保持双螺旋三圈、64 组三片、64 节预算和叶轮 12 根长刻度。
+- `src/engine/motion.js` 的 `createSignals` 与 `src/scene.js` 的 `hoverRotor`：归档填充与悬停共用每小时 8 片的映射，随记编辑错时按行列数计算。`periodOrder` 已按总片数计算，原有镜头无需改动。
+- `tests/logic.test.js`、`tests/journey.mjs` 扩至 192 个片位和 193 条长档案；同步 `docs/OBSERVATORY.md`、`docs/EXPERIENCE.md`、`docs/FUSION.md`。
+
+### 3. 已运行验证与真实结果
+旧版定向测试 13 项失败，包括 `wrong spine at 1`、`2304 !== 3072`。改后 `npm run verify` 退出 0：76 项单测、1690 模块构建、工作台和另外 13 组生产浏览器回归通过，`git diff --check` 仅换行提示。`node .work/ink-check.mjs` 48 组均无裁边或标记重叠；`.work/model-activity.mjs` 叶轮日周读数、`.work/loop-192.mjs` 双孔、`.work/framing.mjs` 四种入场和 12 条互转、`.work/pickup-check.mjs` 1728 条抽卡路径通过。`.work/rack-192.mjs` 在隔离 Edge 1440/390/320 明暗各采 9 个相位，最亮排约 15 秒往返，末排第 190 片悬停引线或触控抽卡、焦点与回位正确，随记短时约 33 FPS。未验实体设备、长期性能和用户观感，未提交或部署。
+
+### 4. 未完成事项与下一步第一条指令
+`git status --short --branch --untracked-files=all`。本轮实现已完成，等用户体验反馈。本机 `http://127.0.0.1:4317/?demo=1#notes`；截图 `.work/rack-192-{1440,390,320}-{light,dark}.png`，同名前缀 `-open.png` 为抽卡。下节为改动前计划，不重复执行。
+
+### 5. 关键约束与已排雷结论
+按 `poses` 识别逻辑片位，不按 GPU 排序下标。手机收卡后会聚焦列表并滚动，复位比较使用文档坐标。保持演示隔离和仅本机监听，保留其余未提交工作、参考库及 `AGENTS.md`。版本仍为 0.2.1。
+
+## 2026-12-29 随记矩阵重设 · 四个模型统一 192 片（历史计划）
+
+### 1. 当前总目标与验收标准
+用户要求「随记（矩阵）的样子模仿一下参考仓库重新设计一下」，随后指定「重点关注斜俯视、明亮顶边和缓慢起伏的波峰，材质可以保留我们自己的」「槽位数量也可以适当多一点，现在看上去有点空」「其他模型也可以加到192片，上下文要满了，写handoff」。下次继续时直接将四个业务模型共用的 144 片增至 192 片，随记按 6 列 × 32 排加密。验收：斜向纵深明显、亮边随缓慢波峰移动、片间有暗缝，四形态切换不跳变，记录拾取、引线、抽卡、翻期、缩放、计时与账本统计正确，桌面手机明暗和减少动态可用。
+
+### 2. 已完成改动清单
+- **当前仍是 144 片，未开始改数量**。`src/engine/ribbon.js` 的 `archiveFiles/createRibbon/update/hit` 已将随记改成斜俯视 6×24 档案架：共用 `rack` 旋转，金属片脊加渐变半透明片身，沿纵深缓慢起伏，同列邻片响应，复用 `ticks` 画亮顶边、`lights` 跟随波峰。片身与片脊按同一 `order` 排序，拾取优先片脊，再命中片身。未改 `surface.js` 或参考仓库。
+- `tests/logic.test.js` 新增 `archive has receding diagonal lanes and each visible spine picks its own record`，校验斜向布局及 144 个片脊中心对应记录。上节之前完成的导航去重文件见下节，均为当前未提交工作，保留。
+- 只读对照 `_research/Rhine-Lab-Dashboard/web/rhine-motif.js` 的 `turbineRecords`、`archiveAzimuth`、`turbineCamElev` 等及 `docs/media/time-archive.jpg`。Rhine 的 `turbine` 是 5×48 的时长档案阵列，本站对应 `notes/archive`，本站 `focus/turbine` 是计时叶轮。
+
+### 3. 已运行验证与真实结果
+旧版新增用例失败 `AssertionError [ERR_ASSERTION]: archive rows read as a flat grid`；调整后 16 项定向测试通过。最终 **144 片亮边版** `npm run verify` 退出 0，74 项单测、1690 模块生产构建、工作台和另外 13 组浏览器回归全部通过，`git diff --check` 仅 LF/CRLF 提示。`.work/matrix-test.png` 是加亮前中间稿，之前 `ink-*` 也不是新矩阵验收图。尚未做最终版亮度与波峰时序采样、手机闪烁及真机观感确认，未运行任何 192 片验证，未提交或部署。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。读 `src/engine/ribbon.js`、`src/engine/motion.js`、`src/engine/camera.js`、`tests/logic.test.js` 中对应逻辑。先扩测试覆盖第 145～192 片、首末行、全量拾取、叶轮 24 小时、账本 64 组及转场，再统一改共用 `count`，无需给随记单独建一套容量和切换逻辑。
+2. 随记 `createFold.motion` 和 `update` 的行中心 11.5 改为按排数推导的 15.5；现有排距 `.266` 要随加密缩小，约 `.20` 起调，连同片脊厚度、波峰跨度与增幅核对留白和取景。`motion.js` 排序延迟分母 28 也要跟随。账本 `step / 47`、预算 `48 * usage`、三片一组映射、`motion.js` 反向周期顺序相应改为 64 组；专注按 24 小时每小时 8 片，检查 `createSignals.sync`、`hoverRotor` 和刻度；任务环检查片宽与双孔。区分日期、角度和槽数常量，不要全局替换数字。核对现有测试中只遍历 144 片的循环及 `tests/journey.mjs` 里 145 条长档案的边界用例。
+3. 运行 `npm run verify` 和 `node .work/ink-check.mjs`，用隔离 Edge 在 1440/390/320 明暗主题验收并留截图或录屏，检查亮顶边、缓慢波峰、触控和悬停抽卡、回位与性能。同步 `docs/OBSERVATORY.md` 的数量和交互说明。`.work/pickup-check.mjs`、`.work/model-activity.mjs` 的旧槽数、卡尺寸或角度常量需核实，不能直接当验收依据。
+
+### 5. 关键约束与已排雷结论
+本机演示 `http://127.0.0.1:4317/?demo=1#notes`，仅监听本机。四模型统一 192 片已获用户同意，覆盖之前「其他模型仍 144」的设想；重点是视角、顶边、慢波峰，保留自己的金属材质。`poses` 存逻辑槽，GPU 按深度排序，不能用实例序号直接映射记录。保留原有测试的片间留白、切期只竖直轻抬、无可见涟漪线、减少动态停绘等要求。勿碰个人存档、只读参考库、`AGENTS.md` 及现有导航成果。当前 `master` 为 `4d57f1f`，版本号仍 0.2.1。
+
+## 2026-12-29 v0.2.2 导航去重与首页信息层级（前三项本地验收通过）
+
+### 1. 当前总目标与验收标准
+精简重复站内入口，首页按可见 `a[href^="#"]` 统计 12～13 个、四个业务页各 7 个，主导航、周期卡片、全部记录、返回专注及成长页 GitHub 标签各自保持原有语义。
+
+### 2. 已完成改动清单
+- `index.html`、`src/style.css`：移除首页重复链接、时钟、状态文案和业务页 `.forms`，周期控制放在标题区，本周回顾放在四卡下方；页头保留存储状态，演示提示放在工作台上方。适配窄屏图版标识与镜头栏。
+- `src/main.js` 的 `load/fallback/setView/route/tick`、恢复及点击处理去除旧节点引用，`#figure-name` 展示当前编号与中英文名。`src/ui.js` 的 `homeDashboard/dashboard` 用专注卡返回未结束的计时，存在侧栏未展示的随记时才显示「全部随记」。
+- `tests/browser.mjs`、`tests/journey.mjs`、`tests/growth.mjs`、`tests/periods.mjs` 覆盖链接数、周期和筛选、全部记录、计时、GitHub 入口及窄屏空状态。同步 `README.md`、`docs/OBSERVATORY.md`。`.work/v022-navigation.mjs` 为本地复核脚本。
+
+### 3. 已运行验证与真实结果
+改前 `npm run test:ui` 报 `duplicate workspace links`（`17 !== 12`）；调整中 901、1120、1221px 的空任务提示换行，已修复。最终 `npm run verify` 退出 0：73 项单测、1690 模块构建、工作台及其余 13 组浏览器测试通过，`git diff --check` 仅换行提示。`node .work/v022-navigation.mjs` 七档明暗主题通过：首页初始 12、演示 13，四业务页各 7，成长页回归为 9。`node .work/ink-check.mjs` 48 组取景与标记检查通过。独立 Edge 在 1440/390/320 禁用 WebGL 后，两主题业务页导航、计时与新增入口、跨日期找回随记通过。GitHub 用模拟请求和本地快照；未测真机、读屏或线上新版本。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。前三项已完成，本机演示 `http://127.0.0.1:4317/?demo=1`，截图 `.work/v022-{1440,390,320}-{light,dark}-{home,tasks}.png`。等待体验反馈。
+2. 第四项（专注剩余时间、预算剩余比例）仍为可选建议。当前版本号为 0.2.1，未提交、打标签或部署本次修改。
+
+### 5. 关键约束与已排雷结论
+主导航保留周期；四卡带入工作台周期；侧栏「全部」切到所有日期并清筛选。判断是否显示「全部随记」要比较总存档与实际展示的篇数，不能只看当期数量。保留演示隔离及个人存档。下方为历史。
+
+## 2026-12-29 v0.2.2 建议：导航去重与首页信息层级（原始提案）
+
+### 1. 当前总目标与验收标准
+用户反馈「现在网页重复的链接好多」，本轮只要求写入交接。建议在保留核心操作和四种模型的前提下，将首页可见站内链接从 17 个减到 12～13 个，四个业务页各从 11 个减到 7 个。按整页可见的 `a[href^="#"]` 统计，含品牌链接，不含隐藏元素和操作按钮。
+
+### 2. 已完成改动清单
+仅更新 `HANDOFF.md`，未改应用、测试或版本号。建议先做以下三项，优先解决业务页双重导航：
+
+1. **首页入口**：保留主导航、四张可点击数据卡和「全部任务」。去掉独立的「今日任务」「进入专注」及底部「成长档案」「GitHub 热力图」。有未结束的计时时，专注卡承担「返回专注」入口；「全部随记」仅在有更多记录时显示。GitHub 从「成长」页内标签进入，保留 `#github` 直达。
+2. **业务页导航**：取消模型上方 `.forms` 的四个跳转链接，复用现有图版标识展示当前编号与模型名，例如 `01 / MOBIUS · 莫比乌斯环`，不再做成按钮。切页统一使用桌面顶部、手机底部主导航。
+3. **首页层级**：左侧时间、日期、任务与添加；中央工作台标题、周期、四卡与本周回顾；右侧计时、最近随记与添加。保留底部 CMD。合并 `LOCAL / READY` 和 `LOCAL STORAGE` 等重复提示，保留演示、只读、待重试等重要状态。
+
+第四项仅供后续选择：专注卡显示剩余时间，账本卡显示预算剩余比例。任务卡已能携带周期，随记卡已有最新记录首行，不重复开发。
+
+### 3. 已运行验证与真实结果
+对 v0.2.1 本地构建用 Vite `preview()` 和独立 Edge 上下文检查 1440×900、390×844：两档首页均为 17 个链接、7 个目标，其中任务 4 个、专注和随记各 3 个；四个业务页各 11 个，成长页 9 个。临时 4318 已关闭。以上是改前基线，未运行 v0.2.2 实现或回归。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。记录时 `master` 为 `4d57f1f`，`v0.2.1` 标签为 `280ed09`，已发布。若用户未明确要求开始，先确认实施范围；本次「写进 handoff」不等于批准开发或发布。
+2. 获确认后，先在 `tests/browser.mjs`、`tests/journey.mjs`、`tests/growth.mjs` 补入口数量和替代路径测试，覆盖返回专注不重启、周期传递、全部记录及成长页切换 GitHub。再改 `index.html`、`src/main.js` 的 `route` 和点击处理、`src/ui.js` 的 `homeDashboard`、`src/style.css`。注意同步移除已删节点的直接读写。
+3. 运行 `npm run verify`；在 1440/390/320 三档核对入口数、明暗主题、触摸与键盘焦点、模型取景及无 WebGL 回退。检查抽卡、缩放、翻期和侧栏不退化。
+
+### 5. 关键约束与已排雷结论
+同一地址不一定是重复操作：主导航不主动重设周期，首页卡片带入工作台周期，侧栏「全部」切换为所有日期，计时启停与跳转专注页也不同。保留四卡首页、现有金属模型和动效、个人存档与演示隔离。自动部署配置和真机验收仍见下节，勿重复发布 v0.2.1。
+
 ## 2026-12-29 v0.2.1 稳定性版本（已发布）
 
 ### 1. 当前总目标与验收标准
@@ -15,11 +557,11 @@
 - `npm run test:soak` 136 秒 144 次切换，任务首尾 33.3 FPS，回收后堆 6.09/6.46/6.50/6.61 MiB，无活动画布上下文丢失。1440/390/320 三档品牌、设置、窄屏保存命中通过，截图 `.work/v021-*-home.png` 和 `.work/v021-*-editor.png`。Wrangler 4.171.1 本地 Functions 编译成功，工作流 YAML 解析通过，版本判断放行 v0.2.1、拒绝 v0.2.0 和 v0.2.1-preview。
 - 2026-12-29 续查：4317 仅监听 `127.0.0.1`，演示页 HTTP 200，版本 `V.0.2.1`。独立 Edge 触屏模拟在 320×280、390×350、844×185、667×170 的缩小视口下编辑百行随记，使用 34/21 px 底部安全区；保存按钮可滚动到安全区上方并点按，正文按现有首尾去空白规则回读一致，编辑时聚焦正文，保存后返回原记录，无横向溢出、页面异常或本地存储写入。未检测到可测试的实体手机；模拟不替代真实软键盘及读屏。
 - 同日通过 `gh api` 只读核对：远端 `master` 为 `3d3dc37`，仅有 `v0.2.0` 标签。Actions 已启用，远端工作流、环境、标签规则集均为 0；`production` 尚不存在，环境密钥查询 HTTP 404，仓库级也未发现第 6 节的两个 Cloudflare 密钥名。当时尚未验证远端作业、真实显存峰值或线上 v0.2.1，也尚未提交、打标签、推送或部署；后续发布结果见下一段。
-- 发布结果（2026-12-29 后续）：v0.2.1 已发布，标签指向 `280ed09`（功能/发布提交 `89a4957`，其后为测试稳健性提交 `475767a`、`20b3acb`、`280ed09`）。`master` Actions 运行 `52436835072`（6 分 44 秒）与 `v0.2.1` 标签 Actions 运行 `52437793131`（5 分 11 秒）的 verify 均通过。`production` 仍缺 `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`，标签流水线的 deploy 步骤按守卫跳过；已用本机 `wrangler@4.171.1` 手动部署同一构建到 <https://rysta-terminal.pages.dev>（部署 `511687c5`），Edge 复核 2026 年 167 次贡献、26 个活跃日、热力图 26/365 有色格，2025 年为 0，无控制台错误、无横向溢出。
+- 发布结果（2026-12-29 后续）：v0.2.1 已发布，标签指向 `280ed09`（功能/发布提交 `89a4957`，其后为测试稳健性提交 `475767a`、`20b3acb`、`280ed09`）。`master` Actions 运行 `52436835072`（6 分 44 秒）与 `v0.2.1` 标签 Actions 运行 `52437793131`（5 分 11 秒）的 verify 均通过。首次发布时 `production` 尚缺 `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_API_TOKEN`，deploy 步骤曾按守卫跳过，因此先用本机 `wrangler@4.171.1` 手动部署同一构建（`511687c5`），并用 Edge 复核 2026 年 167 次贡献、26 个活跃日、热力图 26/365 有色格，2025 年为 0，无控制台错误、无横向溢出。随后在 `production` 配置两个 Secret（API Token 为仅含目标账户 Cloudflare Pages Write 权限的 `rysta-terminal-github-actions`，无过期时间），重跑标签运行的 deploy 作业成功（23 秒），由 GitHub Actions 自动部署并上传 Functions（`c390a57c`）；生产别名与部署直链均返回 200/版本 0.2.1，`/api/github-calendar` 返回 200 JSON。
 
 ### 4. 发布后剩余事项
 1. 线上地址为 <https://rysta-terminal.pages.dev/>，仓库为 <https://github.com/be-lu-ga/rysta-terminal>；`master` 跟踪 `origin/master`，发布标签 `v0.2.1` 指向 `280ed09`。
-2. 在 GitHub 仓库的 `production` 环境填入 `CLOUDFLARE_ACCOUNT_ID` 与 `CLOUDFLARE_API_TOKEN` 后，推送与 `package.json` 一致的版本标签即可由流水线自动部署；两项密钥由用户在 GitHub 填写，不索要原文。配置前继续按 `docs/DEPLOY.md` 第 5 节手动部署。
+2. `production` 的两个 Cloudflare Secret 已于 2026-12-29 配置完成，重跑标签部署已验证自动上传成功；后续推送与 `package.json` 一致的版本标签即可由流水线自动部署（当前环境未设置人工审核或分支保护，发布前仍按 `docs/DEPLOY.md` 第 6 节核对验证结果）。
 3. 仍需在实体 Android/iOS 设备上补做软键盘、安全区与读屏检查；本次已通过桌面/移动视口的浏览器冒烟与线上热力图复核，未检测到可测试的实体手机。
 
 ### 5. 关键约束与已排雷结论

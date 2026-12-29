@@ -2,68 +2,128 @@ import { MeshPhysicalMaterial } from 'three'
 
 // Keep the frost attached to the moving plate. Use its physical dimensions so
 // long ledger bridges and thin fan blades have the same grain size.
-export function brushedMetal() {
+export function brushedMetal(pointerLight, archiveFade) {
   const material = new MeshPhysicalMaterial({
     transparent: true, premultipliedAlpha: true, depthWrite: false,
     roughness: .285, metalness: .88, clearcoat: .61, clearcoatRoughness: .115,
     reflectivity: .81, anisotropy: .48, anisotropyRotation: .12
   })
   material.onBeforeCompile = shader => {
-    const varyings = 'varying vec3 platePoint, millPoint;\nvarying float sweep;\n'
-    shader.vertexShader = 'attribute float ledgerLight;\n' + varyings + shader.vertexShader.replace('#include <begin_vertex>', `
-      #include <begin_vertex>
-      sweep = ledgerLight;
-      platePoint = position;
-      millPoint = position * vec3(length(instanceMatrix[0].xyz),
-        length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
-    `)
+    shader.uniforms.pointerLight = { value: pointerLight }
+    shader.uniforms.archiveFade = archiveFade
+    const varyings = `
+      uniform vec3 pointerLight;
+      varying vec3 platePoint, millPoint;
+      varying vec4 cutEdge;
+      varying vec2 toLight;
+      varying float sweep, haze;
+    `
+    shader.vertexShader = varyings + `
+      uniform float archiveFade;
+      attribute float ledgerLight;
+      attribute vec2 slopes;
+      attribute vec4 fracture;
+      attribute vec2 polyShape;
+
+      vec2 corner(float i) {
+        float phase = polyShape.y + i * 2.41;
+        float angle = polyShape.y + 6.2831853 * i / polyShape.x + 0.16 * sin(phase);
+        vec2 p = vec2(cos(angle), sin(angle)) * (0.59 + 0.07 * cos(phase * 1.7));
+        p.x += dot(fracture.xz, p);
+        return p;
+      }
+    ` + shader.vertexShader
+      .replace('#include <beginnormal_vertex>', `
+        #include <beginnormal_vertex>
+        vec3 point = position;
+        cutEdge = vec4(1.0);
+        int sides = int(polyShape.x);
+        if (sides > 0) {
+          // Reuse the unindexed box's triangles: one base, two wall and one lid per edge.
+          int i = gl_VertexID / 12;
+          int face = gl_VertexID / 3 % 4;
+          int v = gl_VertexID % 3;
+          point = vec3(0.0);
+          if (i < sides && (sides > 4 || face < 2)) {
+            vec2 a = corner(float(i));
+            vec2 b = corner(float((i + 1) % sides));
+            float taper = sides <= 4 ? 0.0 : 0.56 + 0.19 * sin(polyShape.y);
+            vec2 tip = (fracture.yw + 0.14 * slopes) * (1.0 - taper);
+            if (face == 0 || face == 3) {
+              bool lid = face == 3;
+              vec2 p = v == 0 ? vec2(0.0) : (v == (lid ? 1 : 2) ? a : b);
+              point = lid ? vec3(tip + taper * p, 0.5) : vec3(p, -0.5);
+              objectNormal = vec3(0.0, 0.0, lid ? 1.0 : -1.0);
+              cutEdge.x = v == 0 ? 0.5 : 0.0;
+            } else {
+              float u = float(face == 1 ? v != 0 : v == 1);
+              float h = float(face == 1 ? v == 2 : v != 0);
+              vec2 p = mix(a, b, u);
+              point = vec3(mix(p, tip + taper * p, h), h - 0.5);
+              objectNormal = normalize(cross(vec3(b - a, 0.0), vec3(tip + (taper - 1.0) * a, 1.0)));
+              // Only true boundaries catch light, never a triangulation diagonal.
+              cutEdge = sides <= 4 ? vec4(1.0 - u, u - h, h, 1.0) : vec4(u, 1.0 - u, h, 1.0 - h);
+            }
+          }
+        }
+      `)
+      .replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        transformed = point;
+        toLight = pointerLight.xy - (instanceMatrix * vec4(point, 1.0)).xy;
+        sweep = ledgerLight;
+        haze = archiveFade * smoothstep(-2.8, 4.0, -instanceMatrix[3].z);
+        platePoint = sides > 0 ? vec3(0.0) : position;
+        millPoint = transformed * vec3(length(instanceMatrix[0].xyz),
+          length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+      `)
     shader.fragmentShader = varyings + shader.fragmentShader
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
         vec3 p = abs(platePoint);
         float edge = max(min(p.x, p.y), min(max(p.x, p.y), p.z));
+        edge = max(edge, 0.5 - min(min(cutEdge.x, cutEdge.y), min(cutEdge.z, cutEdge.w)));
         float lip = smoothstep(0.453 - min(fwidth(edge) * 0.38, 0.042), 0.49, edge);
-        vec3 grain = millPoint * 61.0;
+        vec3 grain = millPoint * 18.0;
         vec3 cell = fract(floor(grain) * vec3(0.37, 0.53, 0.71));
         float dust = fract(dot(cell, cell.yzx + 13.1) * 17.0) - 0.5;
         dust *= 1.0 - smoothstep(0.7, 2.2, length(fwidth(grain)));
-        // Fade each milling frequency independently before it can alias on distant fins.
-        float tool = dot(millPoint, vec3(1.7, 74.0, 51.0));
-        float footprint = fwidth(tool);
-        float brush = sin(tool + 0.6 * sin(tool * 0.37)) * (1.0 - smoothstep(0.9, 3.0, footprint));
-        brush += 0.52 * sin(tool * 3.7) * (1.0 - smoothstep(0.24, 0.8, footprint));
-        float shoulder = smoothstep(0.34, 0.455, edge) * (1.0 - lip);
-        roughnessFactor = mix(roughnessFactor, 0.165, lip) + dust * 0.052 + brush * 0.029;
-        diffuseColor.rgb *= 1.0 + dust * 0.05 + brush * 0.036 - 0.30 * shoulder;
+        roughnessFactor = mix(roughnessFactor, 0.165, lip) + dust * 0.035;
+        diffuseColor.rgb *= 1.0 + dust * 0.03;
       `)
       .replace('#include <opaque_fragment>', `
-        // Reflect the bright panels and dark flags of a strip-lit studio.
+        // Use broad local-normal lighting; screen-space bands read as painted shadows.
         vec3 ray = reflect(vec3(0.0, 0.0, -1.0), normal);
-        float h = ray.y + 0.33 * ray.x + 0.055 * vViewPosition.x + 0.012 * brush;
-        float crossLight = ray.x - 0.24 * ray.y + 0.063 * vViewPosition.y;
-        float blur = 0.38 * roughnessFactor + min(0.16, 0.45 * fwidth(h));
-        float key = 1.0 - smoothstep(0.12, 0.28 + blur, abs(h - 0.43));
-        float strip = 1.0 - smoothstep(0.01, 0.046 + blur, abs(h + 0.36));
-        float blade = 1.0 - smoothstep(0.018, 0.07 + blur, abs(crossLight - 0.62));
-        float flag = smoothstep(-0.2, 0.21, h);
-        float cut = 1.0 - smoothstep(0.012, 0.09 + blur, abs(h - 0.08));
-        vec3 studio = mix(vec3(0.095, 0.12, 0.16), vec3(0.48, 0.51, 0.55), flag)
-                    + vec3(1.23, 1.17, 1.06) * key + vec3(0.83, 0.92, 1.02) * strip
-                    + vec3(0.68, 0.72, 0.76) * blade;
+        vec3 n = normalize(normal);
+        float facing = clamp(dot(n, normalize(vec3(-0.42, 0.58, 0.7))), 0.0, 1.0);
+        float side = clamp(dot(n, normalize(vec3(0.72, 0.18, 0.66))), 0.0, 1.0);
+        vec3 studio = mix(vec3(0.13, 0.16, 0.19), vec3(0.46, 0.49, 0.52), facing)
+                    + vec3(0.08, 0.10, 0.12) * side;
         float grazing = 1.0 - clamp(abs(normal.z), 0.0, 1.0);
         float rim = grazing * grazing;
-        float glint = max(max(key * key * 0.5, strip), blade * 0.78);
-        float coat = max(lip, max(rim, glint * 0.78));
+        float glint = smoothstep(0.72, 0.98, max(facing, side * 0.82)) * (1.0 - roughnessFactor);
+        float coat = max(lip, max(rim, glint * 0.68));
         // Thin silver on the flats, a dense reflective coating along the bevel.
-        diffuseColor.a = mix(0.43 + 0.16 * grazing + 0.07 * flag + 0.08 * shoulder, 0.98, coat);
+        diffuseColor.a = mix(0.46 + 0.16 * grazing, 0.98, coat);
         float silver = smoothstep(0.05, 0.55, diffuseColor.g);
         outgoingLight += studio * mix(diffuseColor.rgb * metalnessFactor, vec3(0.21 + 0.60 * silver), rim)
-                       + vec3(0.83, 0.90, 1.0) * (0.08 * rim + 0.16 * glint
-                         + lip * (0.15 + 0.42 * key + 0.26 * strip));
-        outgoingLight *= (1.0 - 0.33 * cut - 0.16 * shoulder) * (1.0 + 0.026 * brush);
-        outgoingLight += vec3(0.94, 0.97, 1.0) * lip * (0.045 + 0.35 * blade);
+                       + vec3(0.83, 0.90, 1.0) * (0.08 * rim + 0.16 * glint + lip * 0.22);
+        outgoingLight += vec3(0.94, 0.97, 1.0) * lip * 0.18;
+        // Two broad studio panels travel across the facets as their normals turn.
+        float key = smoothstep(0.76, 0.995, dot(ray, normalize(vec3(0.68, 0.42, 0.6))));
+        float fill = smoothstep(0.81, 0.99, dot(ray, normalize(vec3(-0.84, -0.24, 0.48))));
+        outgoingLight += vec3(1.0, 0.99, 0.96) * (0.15 * key + 0.095 * fill) * (1.0 - roughnessFactor);
         vec3 excess = max(outgoingLight - 0.68, 0.0);
         outgoingLight = min(outgoingLight, 0.68) + excess / (1.0 + 3.2 * excess);
+        // The pointer is a small softbox above the metal. Keep the coating's opacity intact.
+        if (pointerLight.z > 0.0) {
+          float falloff = 1.0 - smoothstep(0.0, 2.1, length(toLight));
+          vec3 lamp = normalize(vec3(toLight, 1.15));
+          float facet = max(0.0, dot(n, lamp));
+          float shine = smoothstep(0.68, 1.0, dot(ray, lamp));
+          float gain = 0.04 + 0.16 * facet + 0.24 * shine + lip * (0.21 + 0.22 * facet);
+          outgoingLight += (1.0 - outgoingLight) * vec3(0.76, 0.9, 1.0) * gain * falloff * pointerLight.z;
+        }
         // Add the ledger reflection after compression without darkening the translucent flats.
         if (sweep > 0.0) {
           float band = smoothstep(0.0, 0.82, sweep);
@@ -72,6 +132,7 @@ export function brushedMetal() {
           outgoingLight += (1.0 - outgoingLight) * silverLight * band * (0.78 + 0.22 * max(glint, streak));
           diffuseColor.a = mix(diffuseColor.a, 1.0, band * streak);
         }
+        diffuseColor.a *= 1.0 - haze * (1.0 - smoothstep(0.0, 0.82, sweep));
         #include <opaque_fragment>
       `)
   }

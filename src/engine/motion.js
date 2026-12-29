@@ -6,13 +6,16 @@ const step = (spring, dt, reduce) => reduce ? spring.snap() : spring.step(dt)
 // The rotor is decorative. Its angle and spring position never drive the clock.
 export function createDrive() {
   const clutch = new Spring(0, 1.48, .84)
+  const brake = new Spring(0, 2.4, .88)
   let angle = 0
   return (focus, dt, reduce) => {
     const phase = focus.running ? 'running' : focus.active ? 'paused' : focus.finished ? 'finished' : 'idle'
     clutch.target = phase === 'running' ? 1 : phase === 'paused' ? .32 : 0
+    brake.target = Number(phase === 'paused')
+    const lock = limit(step(brake, dt, reduce), 0, 1)
     const pitch = step(clutch, dt, reduce)
-    if (!reduce && phase === 'running') angle = (angle + dt * pitch * tau / 60) % tau
-    return { angle, pitch, phase, moving: clutch.moving }
+    if (!reduce && phase === 'running') angle = (angle + dt * pitch * (1 - lock) * tau / 60) % tau
+    return { angle, pitch, lock, phase, moving: clutch.moving || brake.moving }
   }
 }
 
@@ -20,25 +23,27 @@ export function createDrive() {
 // the same timeline; switching slots first sends the previous plate home.
 export function createPickup() {
   let slot = -1, progress = 0, duration = .82
-  return (target, dt, reduce) => {
+  return (target, dt, reduce, arrival = .82, paging = false) => {
     if (reduce) {
       slot = target
+      duration = arrival
       progress = Number(slot >= 0)
     } else if (slot >= 0 && slot !== target) {
-      progress = Math.max(0, progress - dt / (target < 0 ? .48 : .24))
+      progress = Math.max(0, progress - dt / (paging && target >= 0 ? .24 : .48))
       if (!progress) {
         slot = target
         duration = .58
       }
     } else if (target >= 0) {
-      if (slot < 0) duration = .82
+      if (slot < 0) duration = arrival
       slot = target
       progress = Math.min(1, progress + dt / duration)
     }
-    return {
-      slot, progress, prepare: smooth(progress / .4), rise: smooth((progress - .12) / .38),
-      face: smooth((progress - .46) / .54), print: smooth((progress - .77) / .23)
-    }
+    // Extra travel belongs to the approach. The lift and the print stay equally legible.
+    const seek = Math.max(.22, 1 - .54 / duration)
+    const flight = (progress - seek) / (1 - seek)
+    return { slot, progress, flight, prepare: smooth(progress / seek), rise: smooth(flight / .38),
+      face: smooth((flight - .32) / .68), print: smooth((flight - .67) / .33) }
   }
 }
 
@@ -55,6 +60,8 @@ function periodOrder(view, i, count) {
 // Edits and searches keep their local feedback, independent of a period change.
 export function createSignals(count) {
   const hours = new Float64Array(24)
+  const blades = count / hours.length
+  const hourAt = i => Math.floor(i / blades)
   const slots = Array.from({ length: count }, () => ({
     level: new Spring(0, 2.4, .9), highlight: new Spring(0, 4, .84),
     lift: new Spring(0, 2.55, .88), wave: 1, key: null, turn: 0, age: 1
@@ -79,7 +86,7 @@ export function createSignals(count) {
       const index = recordAt(i, rows.length, view)
       const row = rows[index]
       let value = Number(!!row)
-      if (view === 'focus') value = limit(6 * hours[Math.floor(i / 6)] / peak - i % 6, 0, 1)
+      if (view === 'focus') value = limit(blades * hours[hourAt(i)] / peak - i % blades, 0, 1)
       else if (view === 'expenses') value = Math.sqrt(row?.weight ?? 0)
       else if (view === 'tasks') value = row?.done ? 1 : row?.date < date ? -1 : 0
       else if (row?.kind === 'notes') value = Math.log2(1 + (row.text?.length || 0)) / 12
@@ -93,7 +100,7 @@ export function createSignals(count) {
       if (slot.key === null) slot.level.snap(value)
       else if (period) slot.wave = 1
       else if (changed || slot.key !== key || slot.level.target !== value) {
-        const progress = view === 'notes' ? (Math.floor(i / 6) + i % 6) / 28
+        const progress = view === 'notes' ? (Math.floor(i / 6) + i % 6) / (count / 6 - 1 + 5)
           : view === 'expenses' ? Math.floor(i / 3) / (count / 3 - 1)
           : ((i + .5) * rows.length / count) % 1
         slot.wave = -.42 * progress
@@ -134,7 +141,7 @@ export function createSignals(count) {
     }
   }
   return {
-    sync, advance, clear, hours,
+    sync, advance, clear, hours, hourAt,
     get switching() { return slots[0].age < 1 },
     get moving() { return this.switching || slots.some(s => s.wave < 1 || s.level.moving || s.highlight.moving || s.lift.moving) }
   }

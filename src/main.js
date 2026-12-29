@@ -94,7 +94,7 @@ async function load() {
     data = demoData(date, reduce)
     $('.storage').hidden = true
     $('.demo-exit').hidden = false
-    $('.home-footer-code').textContent = '演示数据 · 刷新后还原'
+    $('.demo-notice').hidden = false
     return
   }
   try {
@@ -256,25 +256,31 @@ function paintEntries(transition) {
     const i = Number(slip.dataset.row)
     const target = list.querySelector(`.slip[data-id="${slip.dataset.id}"]`) || slips[i] || slips.at(-1)
     focusQuietly(target?.querySelector(`[data-act="${active.dataset.act}"]`) ||
-      target?.querySelector('[data-act=edit]') || panel.querySelector('[data-act=filter][aria-pressed=true],.sources [aria-pressed=true]') ||
+      target?.querySelector('[data-act=edit]') || panel.querySelector('[data-act=filter][aria-pressed=true],.search select') ||
       panel.querySelector('[aria-pressed=true]'))
     if (target && target.dataset.id !== slip.dataset.id) target.scrollIntoView({ block: 'nearest' })
   }
   if (previous) {
     const index = rows.findIndex(r => r.kind === previous.kind && r.id === previous.id)
     const lostCheck = index < 0 && card.contains(active) && active.dataset.act === 'check'
-    selectCard(index, undefined, true)
+    selectCard(index, undefined, { repaint: true })
     if (lostCheck) focusQuietly(panel.querySelector('[data-act=filter][aria-pressed=true]'))
   }
   paintTimer()
 }
-function showCard(index, slot, preview = false, repaint = false) {
+function printCard(index, preview) {
+  card.innerHTML = cassette(rows, index, preview)
+  hydrate(card)
+}
+function showCard(index, slot, { preview = false, repaint = false, returning = false } = {}) {
   leaders.replaceChildren()
   scene?.select(index, slot, preview)
-  card.hidden = index < 0
-  if (card.hidden) {
+  card.classList.toggle('returning', returning)
+  card.hidden = index < 0 && !returning
+  if (index < 0) {
     pendingRead = null
-    card.replaceChildren()
+    card.inert = true
+    if (!returning) card.replaceChildren()
     return
   }
   if (!preview && !repaint && !compact.matches && document.activeElement.closest('.slip')) focusQuietly($('#world'))
@@ -282,16 +288,30 @@ function showCard(index, slot, preview = false, repaint = false) {
   const wasReading = card.contains(focused)
   const scroll = repaint ? card.querySelector('.paper-text')?.scrollTop : 0
   card.inert = preview || !repaint || !!pendingRead
-  card.innerHTML = cassette(rows, index, preview)
-  hydrate(card)
-  const text = card.querySelector('.paper-text')
-  if (scroll) text.scrollTop = scroll
+  // Keep the outgoing record on its metal sheet until the ink has faded.
+  const defer = repaint ? pendingRead?.defer : slot !== undefined && card.style.opacity > 0 && !data.settings.reduce
+  if (!defer) printCard(index, preview)
+  if (scroll) card.querySelector('.paper-text').scrollTop = scroll
   if (!preview && (!repaint || wasReading)) {
     const act = wasReading && focused.dataset.act
-    pendingRead = { state: 'open', source: document.activeElement, act: act || pendingRead?.act }
+    pendingRead = { state: 'open', source: document.activeElement, act: act || pendingRead?.act, defer }
   }
 }
+function revealRow(row) {
+  row?.scrollIntoView({ block: 'nearest' })
+  // An outward-facing row may still be in transit. Only scroll vertically.
+  panel.scrollLeft = 0
+}
 function readyToRead(state) {
+  if (pendingRead?.defer) {
+    printCard(selected)
+    pendingRead.defer = false
+  }
+  if (state === 'closed' && card.classList.contains('returning')) {
+    card.classList.remove('returning')
+    card.hidden = true
+    card.replaceChildren()
+  }
   if (!pendingRead || pendingRead.state !== state) return
   const { source, act, trigger } = pendingRead
   pendingRead = null
@@ -299,7 +319,7 @@ function readyToRead(state) {
   if (editor.open || document.activeElement !== source) return
   if (trigger) {
     focusQuietly(trigger)
-    trigger.scrollIntoView({ block: 'nearest' })
+    revealRow(trigger)
     return
   }
   focusQuietly((act && card.querySelector(`[data-act="${act}"]`)) || card.querySelector('.paper-text'))
@@ -307,22 +327,22 @@ function readyToRead(state) {
 function railsHidden() {
   return !compact.matches && $('#world').classList.contains('magnified')
 }
-function selectCard(index, slot, repaint = false) {
+function selectCard(index, slot, options = {}) {
   cancelSwipe()
   selected = rows[index] ? index : -1
   linkRow(-1)
-  showCard(selected, slot, false, repaint)
   panel.querySelector('.slip.active')?.classList.remove('active')
-  if (selected < 0) return
-  const active = panel.querySelector(`[data-row="${selected}"]`)
-  active?.classList.add('active')
-  if (repaint || railsHidden()) return
-  if (compact.matches) $('.stage').scrollIntoView({ block: 'nearest' })
-  else active?.scrollIntoView({ block: 'nearest' })
+  const active = selected >= 0 && panel.querySelector(`[data-row="${selected}"]`)
+  if (active) active.classList.add('active')
+  const reveal = selected >= 0 && !options.repaint && !railsHidden()
+  // Only a model pick needs to find its row. Scrolling a visible card header also moves the period bar.
+  if (reveal && slot !== undefined && !compact.matches && !$('#world').classList.contains('reading')) revealRow(active)
+  showCard(selected, slot, options)
+  if (reveal && compact.matches) $('.stage').scrollIntoView({ block: 'nearest' })
 }
 function ejectCard() {
   const source = railsHidden() ? $('#world') : panel.querySelector('.slip.active > [data-act=extract]')
-  selectCard(-1)
+  selectCard(-1, undefined, { returning: !card.inert && !data.settings.reduce })
   if (source && !compact.matches && $('#world').classList.contains('reading')) {
     focusQuietly($('#world'))
     pendingRead = { state: 'closed', source: $('#world'), trigger: source }
@@ -377,11 +397,14 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
 }
 window.addEventListener('blur', cancelSwipe)
 function linkRow(row, fromModel = false) {
-  const next = selected < 0 && rows[row] ? panel.querySelector(`[data-row="${row}"]`) : null
+  // Crossing the returning sheet must not dismiss it as a hover preview.
+  if (card.classList.contains('returning')) return
+  const reading = fromModel && selected >= 0 && !card.inert && row !== selected
+  const next = (selected < 0 || reading) && rows[row] ? panel.querySelector(`[data-row="${row}"]`) : null
   if (linked === next) return
   clearTimeout(revealHandle)
   clearTimeout(previewHandle)
-  if (card.inert && selected < 0) showCard(-1)
+  if (!card.hidden && card.inert && selected < 0) showCard(-1)
   linked?.classList.remove('linked')
   linked = next
   const preview = $('#figure-preview')
@@ -393,7 +416,8 @@ function linkRow(row, fromModel = false) {
   }
   next.classList.add('linked')
   const { text, detail } = rows[row]
-  preview.textContent = `${detail} / ${text.split('\n', 1)[0]}`
+  preview.textContent = `${reading ? `${pad(row + 1)} · ` : ''}${detail} / ${text.split('\n', 1)[0]}`
+  if (reading) return
   // Only a sustained hover should move the desktop list. Never pan a touch page.
   if (fromModel && !compact.matches && !railsHidden()) {
     revealHandle = setTimeout(() => {
@@ -401,7 +425,7 @@ function linkRow(row, fromModel = false) {
     }, 160)
   } else if (!fromModel && current === 'notes' && scene && !compact.matches && !data.settings.reduce) {
     previewHandle = setTimeout(() => {
-      if (!compact.matches && !editor.open) showCard(row, undefined, true)
+      if (!compact.matches && !editor.open) showCard(row, undefined, { preview: true })
     }, 150)
   }
   scene?.refreshRows()
@@ -463,7 +487,6 @@ function fallback() {
   document.body.dataset.scene = 'offline'
   delete document.documentElement.dataset.boot
   $('#fallback').hidden = false
-  $('.forms').hidden = true
   leaders.replaceChildren()
 }
 $('#world').addEventListener('webglcontextlost', e => {
@@ -477,7 +500,6 @@ $('#world').addEventListener('webglcontextrestored', () => {
   scene = suspendedScene
   suspendedScene = null
   sceneError = false
-  $('.forms').hidden = false
   $('#fallback').hidden = true
   document.body.dataset.scene = 'ready'
   scene.setView(current || 'home')
@@ -548,9 +570,10 @@ function setView() {
   syncThemeColor()
   $('.stage').setAttribute('aria-label', current ? title : '工作台')
   $('#world').setAttribute('aria-label', `${title}三维模型`)
-  $('#figure-name').textContent = {
+  const code = {
     tasks: '01 / MOBIUS', focus: '02 / TURBINE', expenses: '03 / HELIX', notes: '04 / ARCHIVE'
-  }[view] ?? ''
+  }[view]
+  $('#figure-name').textContent = current ? `${code} · ${title}` : ''
   scene?.setView(current || 'home')
 }
 function route() {
@@ -599,7 +622,7 @@ function route() {
     window.scrollTo(0, 0)
   }
   setView()
-  document.querySelectorAll('nav a, .forms a').forEach(a => {
+  document.querySelectorAll('nav a').forEach(a => {
     if (a.hash === '#' + (growth ? 'growth' : current || 'home')) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   })
@@ -748,7 +771,7 @@ function armSound() {
 function tick() {
   const now = new Date()
   const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`
-  if ($('#clock').textContent !== time) $('#clock').textContent = $('#home-clock').textContent = time
+  if ($('#clock').textContent !== time) $('#clock').textContent = time
   const seconds = pad(now.getSeconds())
   if ($('#seconds').textContent !== seconds) $('#seconds').textContent = seconds
   const today = day(now)
@@ -1203,12 +1226,6 @@ const actions = {
     for (const tab of panel.querySelectorAll('[data-act=filter]')) tab.setAttribute('aria-pressed', tab === b)
     paintEntries()
   },
-  source: b => {
-    filters.source = b.dataset.source
-    filters.search = ''
-    selectCard(-1)
-    route()
-  },
   extract: b => {
     const index = Number(b.dataset.index)
     if (scene) selectCard(index)
@@ -1278,7 +1295,7 @@ const actions = {
 }
 document.addEventListener('click', e => {
   if (!ready) return
-  const link = e.target.closest('.home-card, .home-action, .module .more')
+  const link = e.target.closest('.home-card, .module .more')
   if (link?.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     const view = link.hash.slice(1)
     const normal = { tasks: 'day', focus: 'day', notes: 'all', expenses: 'month' }
@@ -1350,6 +1367,14 @@ document.addEventListener('input', e => {
 })
 document.addEventListener('change', e => {
   if (!ready) return
+  if (e.target.name === 'source') {
+    filters.source = e.target.value
+    filters.search = ''
+    selectCard(-1)
+    route()
+    focusQuietly(panel.querySelector('.search select'))
+    return
+  }
   if (['model', 'mode'].includes(e.target.name)) setModelMode(e.target.name === 'model')
   if (e.target.id === 'restore') {
     restore(e.target.files[0])

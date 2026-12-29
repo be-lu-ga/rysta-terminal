@@ -4,7 +4,7 @@ import {
   SlidersHorizontal, Sparkles, ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw,
   Check, X, ArrowRight, Trash2, Download, Upload, Search, Pencil, Info, Flag,
   CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
-  Dna, Infinity as Loop, PanelsTopLeft, Aperture, Minus, DraftingCompass, CalendarCheck,
+  PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
   ChartNoAxesCombined, Github, RefreshCw
 } from 'lucide'
 import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewSummary, sessionMinutes } from './data.js'
@@ -13,7 +13,7 @@ const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, M
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
   ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
   Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
-  Dna, Infinity: Loop, PanelsTopLeft, Aperture, Minus, DraftingCompass, CalendarCheck,
+  PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
   ChartNoAxesCombined, Github, RefreshCw }
 const itemIcon = ['Coffee', 'Car', 'BookOpen', 'ShoppingBag', 'Gamepad2', 'Ellipsis']
 export const labels = { tasks: '任务', notes: '随记', expenses: '支出', focus: '专注' }
@@ -30,6 +30,7 @@ export function hydrate(root = document) {
 export const tool = (action, title, glyph, extra = '') =>
   `<button type="button" data-act="${action}" data-tip="${title}" ${extra}>${icon(glyph)}</button>`
 export const close = tool('close', '关闭', 'X')
+const restart = tool('restart', '重置计时', 'RotateCcw')
 export const heading = (glyph, title, id = 'editor-title') => `<h2>${icon(glyph)}<span id="${id}">${title}</span>${close}</h2>`
 const empty = text => `<p class="empty">${text}</p>`
 const monthDay = date => date.slice(5).replace('-', '/')
@@ -169,22 +170,31 @@ function timer({ running, active, retry }, action) {
   </div>
   <div class="timer-actions">
     <button class="primary" data-act="play">${action}</button>
-    ${tool('restart', '重置计时', 'RotateCcw')}
+    ${restart}
   </div>`
 }
-function plot(card, title, content) {
+function plot(card, title, content, start = '') {
   const el = $(`.home-card-${card} .trace`)
-  if (el.title === title) return
+  if (el.title === title && el.dataset.start === start) return
+  el.dataset.start = start
   el.title = title
   el.setAttribute('role', 'img')
   el.setAttribute('aria-label', title)
   el.innerHTML = content
+  const caption = el.closest('.home-card').querySelector('em')
+  const clear = () => delete caption.dataset.reading
+  clear()
+  el.onpointerover = e => {
+    if (e.pointerType === 'mouse' && e.target.dataset.reading) caption.dataset.reading = e.target.dataset.reading
+    else clear()
+  }
+  el.onpointerleave = clear
 }
 const categoryInk = accent => `--category:#${accent.toString(16).padStart(6, '0')}`
-function bars(values, colors) {
+function bars(values, reading, colors) {
   const max = Math.max(1, ...values)
   return values.map((n, i) =>
-    `<i style="--level:${n / max};--delay:${i * 10}ms;${colors ? categoryInk(colors[i]) : ''}"></i>`).join('')
+    `<i${n === max ? ' class="peak"' : ''} data-reading="${esc(reading(n, i))}" style="--level:${n / max};--delay:${i * 10}ms;${colors ? categoryInk(colors[i]) : ''}"></i>`).join('')
 }
 function dailyValues(records, range, value, overviewDays) {
   const totals = new Map()
@@ -207,30 +217,33 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
       stroke-dasharray="${percent} 100" transform="rotate(-90 32 32)"/>
     <text x="32" y="36" text-anchor="middle">${percent}%</text></svg>`)
   const daily = range.unit === 'day'
+  const start = range.start || range.anchor
+  const dayLabel = (i, length) => shiftPeriod('day', start, range.start ? i : i + 1 - length)?.slice(5) ?? '—'
   const rhythm = daily ? Array(12).fill(0) : dailyValues(data.sessions, range, s => s.minutes, 7)
   if (daily) for (const s of sessions) rhythm[Math.floor(new Date(s.until).getHours() / 2)] += s.minutes
-  plot('focus', `${daily ? '从零点起每两小时结束的' : overview ? '近七天' : '逐日'}专注（分钟）：${rhythm.join(' / ')}`, bars(rhythm))
+  plot('focus', `${daily ? '从零点起每两小时结束的' : overview ? '近七天' : '逐日'}专注（分钟）：${rhythm.join(' / ')}`,
+    bars(rhythm, (n, i) => `${daily ? `${pad(i * 2)}–${pad(i * 2 + 2)} 时` : dayLabel(i, rhythm.length)} · ${n} 分钟`), start)
   const spending = categories.map(c => sum(expenses.filter(row => row.category === c)))
-  plot('ledger', categories.map((c, i) => `${c} ${money(spending[i])}`).join('\n'), bars(spending, categoryColors))
+  plot('ledger', categories.map((c, i) => `${c} ${money(spending[i])}`).join('\n'),
+    bars(spending, (n, i) => `${categories[i]} · ${money(n)}`, categoryColors))
   const density = daily ? Array.from({ length: 28 }, (_, i) => Number(i < notes.length)) : dailyValues(notes, range, () => 1, 28)
   plot('notes', daily ? `当日随记 ${notes.length} 篇` :
-    `${overview ? '近 28 天' : '逐日'}随记（篇）：${density.join(' / ')}`, bars(density))
+    `${overview ? '近 28 天' : '逐日'}随记（篇）：${density.join(' / ')}`,
+    bars(density, (n, i) => daily ? `当日随记 · ${notes.length} 篇` : `${dayLabel(i, density.length)} · ${n} 篇`), start)
   const outstanding = tasks.length - done
   periodControls($('.home-dashboard'), 'home', range, date)
-  $('.home-status').hidden = !overview
   $('#workspace-title').textContent = `${title}工作台`
-  $('.home-card-tasks small').textContent = $('#task-heading').textContent = $('#home-task-action').textContent = `${title}任务`
-  $('.home-card-focus small').textContent = `${title}专注`
+  $('.home-card-tasks small').textContent = $('#task-heading').textContent = `${title}任务`
+  $('.home-card-focus small').textContent = active ? '返回专注' : `${title}专注`
   $('.home-card-ledger small').textContent = overview ? '本月支出' : `${title}支出`
   $('.home-card-notes small').textContent = overview ? '随记档案' : `${title}随记`
   $('#note-heading').textContent = overview ? '最近随记' : `${title}随记`
   $('#home-brief').textContent = `${outstanding} 项待办 · ${sessions.length} 轮专注 · ${minutes} 分钟`
-  $('#home-task-count').textContent = `${done} / ${tasks.length}`
+  $('#home-task-count').innerHTML = `${done} <span>/ ${tasks.length}</span>`
   $('#home-task-state').textContent = nextTask ? '待办' : done ? '已完成' : '暂无任务'
   $('#home-task-next').textContent = nextTask?.text || ''
-  $('#home-focus-minutes').textContent = `${pad(minutes)} MIN`
+  $('#home-focus-minutes').innerHTML = `${pad(minutes)} <span>MIN</span>`
   $('#home-focus-state').textContent = active ? focusState : `${sessions.length} 轮`
-  $('#home-focus-action').textContent = active ? '返回专注' : '进入专注'
   const longest = sessions.reduce((max, s) => Math.max(max, s.minutes), 0)
   $('#home-focus-task').textContent = active ? focusTask?.text || '独立专注' : longest ? `最长 ${longest} 分钟` : focusState
   $('#home-expense-total').textContent = money(total)
@@ -241,8 +254,6 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
   $('#home-note-words').textContent = `${notes.reduce((n, r) => n + r.text.length, 0)} 字`
   $('#home-note-last').textContent = notes[0]?.text.split('\n', 1)[0] || '暂无随记'
   for (const value of document.querySelectorAll('.home-value strong')) value.classList.toggle('long', value.textContent.length > 9)
-  const mode = document.documentElement.dataset.demo ? 'DEMO' : 'LOCAL'
-  $('#home-status').textContent = `${mode} / ${retry ? 'RETRY' : running ? 'FOCUSING' : 'READY'}`
   $('#home-note-line').textContent = overview ? `近七天新增 ${density.slice(-7).reduce((a, b) => a + b, 0)} 篇随记` :
     `${new Set(notes.map(r => r.date)).size} 天有随记 · 共 ${notes.length} 篇`
 }
@@ -264,7 +275,9 @@ export function dashboard(data, date, state, range) {
   $('#count').innerHTML = `<b>${done}</b> / ${tasks.length}`
   $('.progress div').style.width = `${progress * 100}%`
   $('#tasks').innerHTML = tasks.slice(0, 4).map(r => taskRow(r, dated)).join('') || empty('暂无任务')
-  $('#notes').innerHTML = notes.slice(0, 2).map(r => noteRow(r)).join('') || empty('暂无随记')
+  const previewNotes = notes.slice(0, 2)
+  $('#notes').innerHTML = previewNotes.map(r => noteRow(r)).join('') || empty('暂无随记')
+  $('.notes .more').hidden = data.notes.length <= previewNotes.length
   const { running, active, retry } = state
   const glyph = icon(retry ? 'RotateCcw' : running ? 'Pause' : 'Play')
   const command = retry ? '重试归档' : running ? '暂停' : active ? '继续' : '开始'
@@ -331,14 +344,15 @@ export function reviewDialog(data, date) {
 
 export function panelShell(kind, filters) {
   const source = kind === 'notes' ? filters.source : kind
-  const add = source === 'focus' ? tool('minutes', '设置时长', 'SlidersHorizontal') : source === 'sessions' ? '' :
+  const add = source === 'focus' ? restart + tool('minutes', '设置时长', 'SlidersHorizontal') : source === 'sessions' ? '' :
     tool('add', `新增${labels[source]}`, 'Plus', `data-kind="${source}"`)
   const filter = {
     tasks: `<div class="segments" role="group" aria-label="任务状态">${['所有状态', '待办', '已完成'].map((label, i) =>
       `<button data-act="filter" data-index="${i}" aria-pressed="${i === filters.task}">${label}<small></small></button>`).join('')}</div>`,
-    notes: `<div class="segments sources">${['notes', 'tasks', 'sessions'].map((key, i) =>
-      `<button data-act="source" data-source="${key}" aria-pressed="${source === key}">${['随记', '任务', '专注'][i]}</button>`).join('')}</div>
-      <label class="search">${icon('Search')}<input type="search" aria-label="搜索档案" placeholder="搜索${labels[source] ?? '专注'}" value="${esc(filters.search)}"></label>`,
+    notes: `<div class="search" role="search">
+      <select name="source" aria-label="档案来源">${['notes', 'tasks', 'sessions'].map((key, i) =>
+        `<option value="${key}" ${source === key ? 'selected' : ''}>${['随记', '任务记录', '专注记录'][i]}</option>`).join('')}</select>
+      ${icon('Search')}<input type="search" aria-label="搜索档案" placeholder="${source === 'notes' ? '搜索正文' : '搜索任务名'}" value="${esc(filters.search)}"></div>`,
     expenses: '',
     focus: ''
   }[kind]

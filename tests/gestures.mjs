@@ -52,8 +52,8 @@ export async function gestures(browser, url) {
     }
 
     const cdp = await page.context().newCDPSession(page)
-    const touch = (type, xs) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: xs.map((x, id) => ({ x, y, id }))
+    const touch = (type, xs, top = y) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: xs.map((x, id) => ({ x, y: top, id }))
     })
     await touch('touchStart', [x - 30])
     await touch('touchStart', [x - 30, x + 30])
@@ -81,13 +81,27 @@ export async function gestures(browser, url) {
     assert.ok(await card.isHidden(), 'survey opened a card')
     await page.touchscreen.tap(x, y)
     await page.waitForSelector('#world[data-card=open]')
-    await page.waitForTimeout(500)
-    await idle('reading')
+    const checkReader = async () => {
+      const world = await page.locator('#world').boundingBox()
+      const paper = await card.boundingBox()
+      const nav = await page.locator('nav').boundingBox()
+      const above = paper.y - Math.max(0, world.y)
+      assert.ok(above >= 100 || paper.x - world.x >= 250, 'reading card covers the break')
+      assert.ok(paper.y >= 0 && paper.x >= 0 && paper.x + paper.width <= world.width, 'reader outside viewport')
+      assert.ok(paper.y + paper.height <= nav.y, 'navigation covers the reading controls')
+      return paper
+    }
+    const position = await checkReader()
+    await page.waitForTimeout(3400)
+    await page.evaluate(() => { window.framesDrawn = 0 })
+    await page.waitForTimeout(650)
+    assert.ok(await page.evaluate(() => window.framesDrawn > 4), 'reading froze after the launch')
+    assert.deepEqual(await card.boundingBox(), position, 'background drift moved the reading surface')
     const record = () => page.getAttribute('#cassette article', 'data-id')
     const first = await record()
     const swipe = async (dx, end) => {
-      await touch('touchStart', [x])
-      await touch('touchMove', [x + dx])
+      await touch('touchStart', [x], position.y + 24)
+      await touch('touchMove', [x + dx], position.y + 24)
       await touch(end, [])
     }
     await swipe(100, 'touchCancel')
@@ -133,6 +147,8 @@ export async function gestures(browser, url) {
     await page.tap('.home-dashboard [data-period=week]')
     assert.ok(await periodButtons.evaluateAll(touchTargets), 'workspace period button shrank on selection')
     await page.goto(`${url}?demo=1#notes`)
+    // A hash change alone does not reload the demo's motion preference.
+    await page.reload()
     await page.waitForSelector(closed)
     const fits = el => el.scrollWidth <= el.clientWidth + 1
     assert.ok(await page.locator('.figure').evaluate(fits), 'inspection tools overflow at 320px')
@@ -141,6 +157,8 @@ export async function gestures(browser, url) {
     assert.ok(await page.locator('.lens-controls button,.slip > [data-act=extract]').evaluateAll(touchTargets))
     await page.locator('.slip > [data-act=extract]').last().tap()
     await page.waitForSelector('#world[data-card=open]')
+    await checkReader()
+    await idle('reduced-motion reading')
     assert.ok(await page.locator('#cassette button').evaluateAll(touchTargets))
     const selected = await record()
     await page.tap('#cassette [data-act=edit]')
@@ -163,6 +181,12 @@ export async function gestures(browser, url) {
     await drag('touchEnd')
     await page.waitForFunction(() => document.querySelector('.paper-text').scrollTop > 0)
     assert.equal(await record(), selected)
+    await page.setViewportSize({ width: 667, height: 375 })
+    await page.waitForSelector('#world[data-reader=side]')
+    await checkReader()
+    assert.equal(await record(), selected)
+    assert.ok(await page.locator('.paper-head').evaluate(fits))
+    assert.ok(await page.locator('.paper-foot').evaluate(fits))
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
     await cdp.detach()
     for (const width of [900, 901, 1119, 1120, 1440, 1920, 320]) {

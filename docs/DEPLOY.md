@@ -159,6 +159,8 @@ npx --yes wrangler@4.171.1 pages deploy dist --project-name rysta-terminal --bra
 
 若这两个 Secret 尚未配置，`deploy` 作业会跳过部署步骤并在日志中给出提示，验证作业仍可独立通过；此时按第 5 节手动部署。配置完成后，推送与 `package.json` 一致的版本标签即可自动部署。
 
+当前仓库状态（2026-12-29）：`production` 环境已配置上述两个 Secret；`CLOUDFLARE_API_TOKEN` 使用账户级用户 API Token `rysta-terminal-github-actions`，仅授予目标账户的 Cloudflare Pages Write 权限，无过期时间。该环境目前未启用人工审核或分支保护，自动部署由工作流中的标签与版本判断约束；如需更严格的发布控制，可在环境设置中追加保护规则。
+
 先审查文件、提交并合并到 `master`。确认主分支验证通过、真机检查完成且已获发布许可后，在相同提交上执行：
 
 ```powershell

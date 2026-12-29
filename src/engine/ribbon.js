@@ -2,10 +2,19 @@ import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { smooth, Spring } from '../vendor/yhmx/kinetics.js'
 import { createDrive, createPickup, createSignals } from './motion.js'
-import { createLens } from './camera.js'
+import { createLens, pickupZoom } from './camera.js'
 import { brushedMetal } from './surface.js'
 
-const count = 144
+const count = 240
+const half = count / 2
+const toCrossing = i => Math.round(i / half) * half - i
+const archiveMid = (count / 6 - 1) / 2
+// Both central rows start at zero so the first visible rack frame has live instances.
+const rowDistance = i => (Math.abs(Math.floor(i / 6) - archiveMid) - .5) / (archiveMid - .5)
+const links = count / 3
+const helixLength = 10.2
+const dialStep = count / 12
+const steel = 0x52606d, graphite = 0x515955, zinc = 0x8799a5, silver = 0xebe9e2
 const tau = Math.PI * 2
 export const FOLD_DURATION = 1.22
 const mix = T.MathUtils.lerp
@@ -13,7 +22,7 @@ export const formFor = view => ({ tasks: 'mobius', focus: 'turbine', expenses: '
 export function recordAt(slot, size, view) {
   if (!size) return -1
   // Keep the two strands and their bridge together while there is room for every bill.
-  if (view === 'expenses' && size <= count / 3) slot = Math.floor(slot / 3) * 3 + 1
+  if (view === 'expenses' && size <= links) slot = Math.floor(slot / 3) * 3 + 1
   return Math.floor((slot + .5) * size / count)
 }
 export const slotAt = (row, size) => size ? Math.floor((row + .5) * count / size) : -1
@@ -39,19 +48,15 @@ export function createFold() {
     return { helix: weights[0], archive: weights[1], turbine: weights[2] }
   }
   function motion(i) {
-    if (form === 'archive' || source === 'archive') {
-      const edge = Math.abs(Math.floor(i / 6) - 11.5) / 11.5
-      const row = form === 'archive' ? edge : 1 - edge
-      const t = (age - row * .21 - (i % 6) * .009) / .74
-      return { travel: smooth(t * 1.22), turn: smooth(t * 1.12), size: smooth(t) }
+    if (form === 'archive') {
+      const t = age - rowDistance(i) * .2 - (i % 6) * .007
+      return { travel: smooth(t / .65), turn: smooth(t / .52), size: smooth((t - .24) / .52) }
     }
-    if (form === 'turbine' || source === 'turbine') {
-      const t = (age - (i % 12) * .014) / .84
-      return { travel: smooth(t), turn: smooth(t), size: smooth((t - .12) / .88) }
-    }
-    // Keep each pair of strands and its bridge in step.
-    const t = (age - Math.floor(i / 3) % 8 * .022) / .48
-    return { travel: smooth(t), turn: smooth(t), size: smooth((age - .65) / .35) }
+    // Start reshaping as the last groups are still approaching their slots.
+    const delay = source === 'archive' ? (1 - rowDistance(i)) * .125 + (i % 6) * .006
+      : form === 'turbine' || source === 'turbine' ? (i % 12) * .014 : Math.floor(i / 3) % 8 * .022
+    const travel = smooth((age - delay) / .62)
+    return { travel, turn: travel, size: smooth((age - .43 - delay * .5) / .49) }
   }
   return { advance, weights, motion, get done() { return age === 1 } }
 }
@@ -59,8 +64,8 @@ export function createFold() {
 // Equal arc-length stations keep the gaps between plates even through the bends.
 // At the crossing the two branches are separated along the viewing axis.
 function mobiusFrames() {
-  const half = [[0, 0, .85], [1.45, 1.02, .72], [2.66, 1.41, .45], [3.91, 1.02, .21],
-    [4.38, 0, 0], [3.91, -1.02, -.21], [2.66, -1.41, -.45], [1.45, -1.02, -.72]]
+  const half = [[0, 0, .85], [1.57, 1.02, .72], [2.88, 1.41, .45], [4.24, 1.02, .21],
+    [4.75, 0, 0], [4.24, -1.02, -.21], [2.88, -1.41, -.45], [1.57, -1.02, -.72]]
   const curve = new T.CatmullRomCurve3([...half, ...half.map(([x, y, z]) => [-x, y, -z])]
     .map(p => new T.Vector3(...p)), true)
   curve.arcLengthDivisions = 1024
@@ -74,8 +79,8 @@ function mobiusFrames() {
   })
 }
 
-function batch(parent, material, geometry = new T.BoxGeometry()) {
-  const mesh = new T.InstancedMesh(geometry, material, count)
+function batch(parent, material, geometry = new T.BoxGeometry(), capacity = count) {
+  const mesh = new T.InstancedMesh(geometry, material, capacity)
   mesh.frustumCulled = false
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
   parent.add(mesh)
@@ -86,16 +91,49 @@ export function createRibbon(camera, label) {
   const root = new T.Group()
   root.position.z = -16
   camera.add(root)
-  const plates = batch(root, brushedMetal(), new RoundedBoxGeometry(1, 1, 1, 2, .038))
-  const reflection = new T.InstancedBufferAttribute(new Float32Array(count), 1).setUsage(T.DynamicDrawUsage)
+  // Each side breaks into 5, 4, 3 and 2 pieces; reserve four extra slots per nearest fin.
+  const capacity = count + 2 * (4 + 3 + 2 + 1) + 12
+  const pointerLight = new T.Vector3(), shine = new Spring(0, 5, 1)
+  const archiveFade = { value: 0 }
+  const plates = batch(root, brushedMetal(pointerLight, archiveFade), new RoundedBoxGeometry(1, 1, 1, 2, .038), capacity)
+  const reflection = new T.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(T.DynamicDrawUsage)
+  const slopes = new T.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage)
+  const shapes = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage)
+  const polyShapes = new T.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage)
   plates.geometry.setAttribute('ledgerLight', reflection)
+  plates.geometry.setAttribute('slopes', slopes)
+  plates.geometry.setAttribute('fracture', shapes)
+  plates.geometry.setAttribute('polyShape', polyShapes)
   const lights = new Float32Array(count)
+  const crests = new Float32Array(count)
   const poses = new Float32Array(count * 16), tints = new Float32Array(count * 3)
-  const order = Array.from({ length: count }, (_, i) => i)
+  const order = []
+  const block = () => ({
+    matrix: new T.Matrix4(), color: new T.Color(), fracture: new T.Vector4(), poly: new T.Vector2(),
+    slot: -1, light: 0, left: 0, right: 0
+  })
+  const pieces = Array.from({ length: capacity - 12 }, block)
   const inlay = new T.MeshStandardMaterial({ color: 0x7f898d, roughness: .28, metalness: .72 })
   const contacts = batch(root, inlay)
   const tabs = batch(root, inlay)
-  const ticks = batch(root, new T.MeshBasicMaterial())
+  const ticks = batch(root, new T.MeshBasicMaterial(), new T.BoxGeometry(), capacity)
+  // Bodies and spines share the same bevels, finish and depth-sorted reflections.
+  const files = batch(root, plates.material, plates.geometry, capacity)
+  files.renderOrder = -1
+  // Local landing points and lengths: three broad cuts, four chips and five filings.
+  const shardLayout = [
+    [.53, .34, .32, .61], [-.51, -.28, -.31, .5], [.14, -.59, .42, .46],
+    [-.29, .72, .47, .26], [-.82, .21, -.41, .22], [.82, -.18, -.26, .24], [-.06, .26, -.36, .19],
+    [.47, .99, -.51, .11], [-.41, -.94, .37, .085], [.49, -.72, -.53, .12],
+    [-1.13, .52, .25, .09], [.94, -.69, .55, .075]
+  ]
+  const debris = []
+  const flakes = shardLayout.map(() => ({ ...block(), dx: new Spring(0, 3.35, .62), dy: new Spring(0, 3.35, .62) }))
+  const piece = new T.Object3D(), delta = new T.Vector3()
+  const divisions = [[0, .19, .46, .59, .83, 1], [0, .28, .45, .76, 1], [0, .24, .67, 1], [0, .56, 1]]
+  const rack = new T.Quaternion().setFromEuler(new T.Euler(.59, -.82, 0))
+  const fileAxis = new T.Vector3(0, 0, 1).applyQuaternion(rack)
+  const trim = new T.Matrix4(), flatWhite = new T.Color(0xfffffa)
   const frames = mobiusFrames()
   const origins = frames.map(() => ({
     position: new T.Vector3(), rotation: new T.Quaternion(), size: new T.Vector3(),
@@ -113,10 +151,14 @@ export function createRibbon(camera, label) {
   const edge = new T.Matrix4()
   const axis = new T.Vector3(Math.cos(.297), Math.sin(.297), 0)
   const radial = new T.Vector3(), tangent = new T.Vector3(), across = new T.Vector3()
+  const shard = new T.Object3D()
   const color = new T.Color(), ink = new T.Color(), paint = new T.Color()
   const flat = new T.Quaternion()
   let rows = [], view, selected = -1, hover = -1, picked = -1, near = -1, rotorHover = -1
-  let ledgerAngle = 0, cardWidth, cardHeight
+  let hoverSlot = -1, hoverAge = 0
+  let ledgerAngle = 0, cardWidth, cardHeight, latchAge = 0
+  let driftAge = 0, mouse
+  let bend, nextBend, paging = false
 
   function project(slot) {
     return [poses[slot * 16 + 12] / (2 * camera.right) + .5, .5 - poses[slot * 16 + 13] / (2 * camera.top)]
@@ -150,63 +192,270 @@ export function createRibbon(camera, label) {
     const from = origins[i]
     const { travel, turn, size } = fold.motion(i)
     const arc = travel * (1 - travel)
-    const dx = fin.position.x - from.position.x, dy = fin.position.y - from.position.y
-    fin.position.lerp(from.position, 1 - travel)
-    fin.position.x -= dy * arc * .38
-    fin.position.y += dx * arc * .38
-    fin.position.z += (i % 3 - 1) * arc * 1.6
+    delta.subVectors(fin.position, from.position)
+    fin.position.lerp(from.position, 1 - turn)
+    if (view === 'notes') {
+      // Line up across the six lanes first, then slide along each lane as the spine extends.
+      fin.position.addScaledVector(fileAxis, delta.dot(fileAxis) * (travel - turn))
+      const width = fin.scale.x
+      const spine = mix(from.size.x, Math.min(.46, from.size.x), turn)
+      fin.scale.lerp(from.size, 1 - turn)
+      fin.scale.x = mix(spine, width, size)
+    } else {
+      const coast = .05 * Math.sin(Math.PI * size) ** 2 / Math.max(1, delta.length())
+      fin.position.x += delta.x * coast - delta.y * arc * .38
+      fin.position.y += delta.y * coast + delta.x * arc * .38
+      fin.position.z += (i % 3 - 1) * arc * 1.6
+      fin.scale.lerp(from.size, 1 - size)
+    }
     rotateFrom(from, turn)
-    fin.scale.lerp(from.size, 1 - size)
     color.lerp(from.color, 1 - travel)
     ink.lerp(from.ink, 1 - travel)
   }
-  function advancePickup(dt, reduce) {
-    return pickup(fold.done ? picked : -1, dt, reduce)
+  function taskBend(slot, { side, y, edge, single }) {
+    // Match the row on the outer arc, leaving room for the opposite lobe on a single-column desk.
+    const close = pickupZoom('tasks')
+    let nearest = Infinity, offset = 0, approach = 0, dy = 0
+    for (let i = 0; i < count; i++) {
+      const { center } = frames[i]
+      if (side * center.x < 3.8) continue
+      const zoom = Math.min(single ? 1.1 : close, edge / Math.abs(center.x))
+      const gap = Math.abs(center.y * zoom - y)
+      if (gap >= nearest) continue
+      nearest = gap
+      offset = i - slot
+      approach = (zoom - 1) / (close - 1)
+      const room = Math.max(0, camera.top - 1.95 * zoom)
+      dy = T.MathUtils.clamp(y - center.y * zoom, -room, room)
+    }
+    return { side, approach, dy, offset: offset - count * Math.round(offset / count) }
   }
-  function update({ time, dt, reduce, width, height, night, focus, intro, weights, shift = 0,
-    reading = advancePickup(dt, reduce), approach = 1 }) {
+  function advancePickup(dt, reduce) {
+    const travel = Math.abs(nextBend?.offset ?? toCrossing(picked)) / (half / 2)
+    const arrival = view === 'tasks' ? .7 + .18 * travel : view === 'notes' ? .82 : .76
+    const reading = pickup(fold.done ? picked : -1, dt, reduce, arrival, paging)
+    // Keep the outgoing sheet on its own route until the next slot takes over.
+    if (reading.slot === picked) {
+      bend = nextBend
+      lens.lead()
+    }
+    return reading
+  }
+  function catchLight(rank, flight) {
+    return smooth(1 - Math.abs(latchAge - .36 - rank * .14) / .36) * smooth(flight / .72)
+  }
+  function slotDistance(i, center) {
+    if (center < 0) return Infinity
+    if (view === 'notes') return Math.hypot(Math.floor(i / 6) - Math.floor(center / 6), 2.8 * (i % 6 - center % 6))
+    return Math.min(Math.abs(i - center), count - Math.abs(i - center))
+  }
+  // Skip the six fins that dock on the card. Only the ring wraps at the seam.
+  function splitFin(id, slot, first, flight, pull, unit, reduce) {
+    if (slot < 0 || flight <= .09 || (id >= first && id < first + 7)) return false
+    const step = view === 'notes' ? 6 : view === 'expenses' ? 3 : 1
+    if ((id - slot) % step) return false
+    const gap = step === 1 ? (id - slot + 3 * half) % count - half : id - slot
+    const tabs = gap > 0 ? first + 6 - slot : slot - first
+    const rank = Math.floor((Math.abs(gap) - tabs - 1) / step)
+    const cuts = divisions[rank]
+    if (!cuts) return false
+    const split = smooth((flight - .09 - rank * .085) / .32)
+    if (!split) return false
+    const tension = 1 + .18 * catchLight(rank, flight) + .25 * Math.abs(pull)
+    const spread = split * (1 - .25 * rank) ** 1.45 * tension
+    // Crossbars run along Y. Cut along the long axis, then pivot each part about its own centre.
+    const bar = view === 'expenses' && id % 3 === 2
+    if (bar) {
+      fin.rotateZ(Math.PI / 2)
+      fin.scale.set(fin.scale.y, fin.scale.x, fin.scale.z)
+    }
+    const sign = Math.sign(gap)
+    const tilt = (j) => {
+      if (j === 0 || j === cuts.length - 1) return 0
+      const grain = Math.sin(id * 1.73 + j * 2.91)
+      return (j % 2 ? 1 : -1) * sign * (.08 + .04 * grain)
+    }
+    const notch = (j, face) => j === 0 || j === cuts.length - 1 ? 0 :
+      .14 * Math.sin(id * 1.41 + j * 3.17 + face * 1.23)
+    for (let j = 0; j < cuts.length - 1; j++) {
+      const part = pieces[order.length]
+      const width = cuts[j + 1] - cuts[j], center = cuts[j] + width / 2 - .5
+      const turn = (j % 2 ? -1 : 1) * sign
+      const wave = reduce ? 0 : Math.sin(driftAge * 3 + id + j * 2.4)
+      const loosen = unit * spread
+      const thick = .82 + .28 * (.5 + .5 * Math.sin(id * 2.17 + j * 5.31))
+      const depth = .86 + .24 * (.5 + .5 * Math.sin(id * 3.41 - j * 1.87))
+      piece.scale.copy(fin.scale)
+      // Keep the sum of the split volumes equal to the intact fin while each
+      // block gets a slightly different thickness and face depth.
+      piece.scale.x *= width / (thick * depth)
+      piece.scale.y *= thick
+      piece.scale.z *= depth
+      delta.set(center * (fin.scale.x + .52 * loosen), turn * (.115 + .04 * wave) * loosen,
+        (.19 * Math.sin(id + j * 3.7) + .05 * wave) * loosen).applyQuaternion(fin.quaternion)
+      piece.position.copy(fin.position).add(delta)
+      piece.quaternion.copy(fin.quaternion)
+      piece.rotateY(turn * (.38 + .12 * wave) * spread).rotateZ((turn * .26 + center * .35) * spread)
+      piece.rotateX(Math.cos(id + j * 1.7) * .48 * spread)
+      piece.updateMatrix()
+      part.slot = id
+      part.matrix.copy(piece.matrix)
+      part.color.copy(color)
+      part.light = lights[id]
+      part.left = tilt(j) / width
+      part.right = tilt(j + 1) / width
+      part.fracture.set(notch(j, 0), notch(j, 1), notch(j + 1, 0), notch(j + 1, 1))
+      part.poly.set(3 + (id + j) % 4, id * .71 + j * 1.93)
+      order.push(part)
+    }
+    return true
+  }
+  function scatterDebris(flight, unit, shift, side, face, pull, reduce, dt) {
+    // A zoomed end link can leave the viewport. Lead the spray inward, never move its source.
+    const startX = fin.position.x + shift, startY = fin.position.y
+    const inset = unit * .85
+    const endX = T.MathUtils.clamp(startX, inset - camera.right, camera.right - inset)
+    const endY = T.MathUtils.clamp(startY, inset - camera.top, camera.top - inset)
+    // Use the outgoing fin's clock in both directions, including an interrupted page turn.
+    for (let i = 0; i < shardLayout.length; i++) {
+      const [x, y, z, length] = shardLayout[i]
+      const heavy = length > .4
+      const t = Math.min(1, (flight - .12 - i * .026) / (.4 + .3 * length))
+      if (t <= 0) break
+      const travel = 1 - (1 - t) ** 3
+      const arc = 4 * t * (1 - t) ** 2
+      const spin = i % 2 ? 1 : -1
+      const snap = catchLight(i % 3, flight)
+      const drag = pull * (1 - .48 * Math.hypot(x, y, z))
+      // Separate phases keep the heavier cuts rocking slowly as the filings drift past.
+      const phase = driftAge * (4.3 - 2.6 * length) + i * 2.4
+      const amplitude = reduce ? 0 : smooth((t - .42) / .58)
+      const sway = amplitude * Math.cos(.83 * phase)
+      const bob = amplitude * Math.sin(phase)
+      // Launch along the cut's own axes, including both sides of its normal.
+      const cutDepth = z + arc * .38 + .09 * sway
+      const relief = cutDepth * travel
+      shard.position.set(x * side + .065 * sway, y + bob * (.15 - .09 * length), cutDepth)
+        .applyQuaternion(fin.quaternion)
+        .multiplyScalar(unit * travel * (1 + .2 * snap))
+      shard.position.x += mix(startX, endX, travel) + unit * (.65 * drag + side * .14 * snap)
+      shard.position.y += mix(startY, endY, travel) + unit * (arc * (.64 - .55 * length) + .14 * Math.abs(drag))
+      shard.position.z += fin.position.z
+      const facing = T.MathUtils.clamp((shard.position.z - fin.position.z) / unit, -1, 1)
+      shard.quaternion.copy(fin.quaternion)
+      shard.rotateZ(i * 2.4 + spin * (travel * (heavy ? 1.1 : 2.1) + snap * .24) - drag * .5 + sway * .16)
+        .rotateX(spin * (arc * (heavy ? 2 : 4) + length * 1.5) + bob * .13)
+        .rotateY(-drag + sway * (.32 - .28 * length) + spin * .38 * relief)
+      // Measure against the undisturbed drift, so a resting pointer cannot chase its own displacement.
+      const flake = flakes[i]
+      const { dx, dy } = flake
+      if (reduce || !face) {
+        dx.snap(0)
+        dy.snap(0)
+      } else if (mouse || dx.moving || dy.moving) {
+        const rx = mouse ? (shard.position.x - mouse.x * camera.right) / unit : 0
+        const ry = mouse ? (shard.position.y - mouse.y * camera.top) / unit : 0
+        const distance = Math.hypot(rx, ry)
+        const force = (.27 - .16 * length) * smooth(1 - distance / 1.24) / Math.max(.18, distance)
+        dx.target = rx * force
+        dy.target = ry * force
+        shard.position.x += unit * face * dx.step(dt)
+        shard.position.y += unit * face * dy.step(dt)
+        shard.rotateY(1.4 * face * dx.value).rotateX(-1.4 * face * dy.value)
+      }
+      const size = unit * length * smooth(t / .24) * (1 + .2 * arc + .18 * relief)
+      shard.scale.set(size, size * (heavy ? .68 : .36 + i % 3 * .13), size * .19)
+      shard.updateMatrix()
+      flake.matrix.copy(shard.matrix)
+      flake.color.copy(color).multiplyScalar((1 - .54 * face) * (1 + .32 * facing))
+      flake.left = spin * (.28 + .12 * (i % 3))
+      flake.right = -spin * .36
+      const bite = .11 * Math.sin(i * 2.71)
+      flake.fracture.set(bite, -.035 * Math.cos(i * 1.93), -.05 * Math.sin(i * 1.37), .04 * Math.cos(i * 2.41))
+      flake.poly.set(3 + (i + 2) % 4, i * 2.17)
+      flake.light = Math.max(smooth(1 - Math.abs(t - .36) / .32), .72 * snap, Math.abs(drag))
+      debris.push(flake)
+    }
+  }
+  function update({ time, dt, reduce, width, height, night, focus, intro, weights, shift = 0, transfer, reader,
+    reading = advancePickup(dt, reduce), approach = 1, pressed = -1, pinned = true }) {
     const span = camera.right - camera.left
     const pixel = span / width
-    const { slot, progress, prepare, rise, face, print } = reading
+    const unit = T.MathUtils.clamp(1 / pixel, 42, 96) * pixel
+    const { slot, progress, flight, prepare, rise, face, print } = reading
+    if (mouse) pointerLight.set(mouse.x * camera.right, mouse.y * camera.top, 0)
+    shine.target = Number(!!mouse)
+    pointerLight.z = reduce ? shine.snap() : shine.step(dt)
+    driftAge = flight > .12 && !reduce ? driftAge + dt : 0
+    // Pinning an already open preview seats the tabs without replaying the flight.
+    const latch = pinned && slot >= 0 && (latchAge > 0 ? flight > 0 : slot === picked && flight >= .72)
+    latchAge = !latch ? 0 : reduce ? 1 : Math.min(1, latchAge + dt / .38)
     const pull = reduce || slot < 0 ? tug.snap(0) : tug.step(dt) * face
-    const framing = lens.update(view, dt, reduce, prepare * approach, face * approach, pull)
+    const push = bend ? prepare * mix(bend.approach, 1, face) : prepare
+    const framing = lens.update(view, dt, reduce, push * approach, face * approach, pull)
     if (picked >= 0) {
       cardWidth = label.offsetWidth
       cardHeight = label.offsetHeight
     }
-    const { angle: spin, pitch, phase, moving } = drive(focus, dt, reduce)
+    const { angle: spin, pitch, lock, phase, moving } = drive(focus, dt, reduce)
     const running = phase === 'running', paused = phase === 'paused', finished = phase === 'finished'
+    // One clockwise pass in dial coordinates, even when the rotor stopped between marks.
+    const finish = finished && !reduce ? smooth(focus.finishAge / .16) * smooth((2.16 - focus.finishAge) / .36) : 0
+    const strike = turn => {
+      const gap = turn - Math.min(1, focus.finishAge / 1.8)
+      return finish * smooth(1 - Math.abs(gap - Math.round(gap)) / .16)
+    }
     const signal = night ? (finished ? 0x9ec5ad : paused ? 0x9bbac7 : 0xd1aa7c)
       : (finished ? 0x436f5b : paused ? 0x507386 : 0x986435)
     const gauge = smooth((weights.turbine - .92) / .08) * smooth((intro - .6) / .4)
-    ticks.visible = gauge > 0
     if (!reduce && slot < 0 && selected < 0 && hover < 0) ledgerAngle += dt * .31
     const active = selected >= 0 ? selected : hover
     const probe = active < 0 ? rotorHover : picked >= 0 ? picked : near >= 0 ? near : slotAt(active, rows.length)
-    // Feed the chosen fin to the closer of the two crossings.
-    const half = count / 2
-    const feed = (Math.round(slot / half) * half - slot) * prepare
+    const candidate = pinned && selected >= 0 && slot === picked && print === 1 && hover !== selected ? near : -1
+    const tracking = slot < 0 && selected < 0 && !reduce ? probe : -1
+    hoverAge = tracking === hoverSlot ? hoverAge + dt : 0
+    hoverSlot = tracking
+    const lightOnly = reduce && selected >= 0
+    const feed = (bend?.offset ?? toCrossing(slot)) * prepare
     const first = Math.max(0, Math.min(count - 7, slot - 3))
-    const accent = night ? 0xc9c6c0 : 0x515955
-    const side = view === 'notes' ? Math.sign(slot % 6 - 2.5) : slot < half ? 1 : -1
-    for (let i = 0; i < count; i++) {
+    const accent = night ? 0xc9c6c0 : graphite
+    const side = bend?.side ?? (view === 'notes' ? Math.sign(slot % 6 - 2.5) : slot < half ? 1 : -1)
+    const reveal = smooth((intro - .62) / .38)
+    const depth = smooth((weights.archive - .5) / .5) * reveal
+    archiveFade.value = .38 * depth * (1 - prepare)
+    files.visible = depth > 0
+    ticks.visible = gauge > 0 || files.visible
+    const close = smooth((lens.scale - 1) * 2) * (1 - prepare) / lens.scale
+    const { cardX = 0, cardY = 0, modelWidth = width, modelHeight = height } = reader || {}
+    const modelX = (modelWidth - width) * pixel / 2, modelY = (height - modelHeight) * pixel / 2
+    let panX = modelX, panY = modelY
+    order.length = debris.length = 0
+    // On phones resolve the break first, then move the entire track by the same amount.
+    const start = reader ? slot : 0
+    for (let j = 0; j < count; j++) {
+      const i = (start + j) % count
       const u = (i + .5) / count
       const a = tau * u
       const n = recordAt(i, rows.length, view)
-      const distance = probe < 0 ? Infinity : Math.min(Math.abs(i - probe), count - Math.abs(i - probe))
+      const distance = slotDistance(i, probe)
       const halo = distance < 7 ? Math.max(0, 1 - distance / 7) * .28 : 0
-      const highlighted = (n >= 0 && n === active) || i === probe
-      const preview = selected < 0 && active >= 0 && distance < 4 ? 1 / (1 + distance * 2) : 0
-      const { level, hot, pulse, lift, turn } = signals.advance(i, dt, reduce, highlighted, preview)
+      const highlighted = i === probe || (view !== 'notes' && n >= 0 && n === active)
+      // Follow the strand and its bridge instead of wrapping the ends of the ledger together.
+      const gap = tracking >= 0 && view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(probe / 3))
+        + (i % 3 === probe % 3 ? 0 : 1.5) : distance
+      const nearby = selected < 0 ? gap : slotDistance(i, candidate)
+      const preview = tracking >= 0 ? (gap < 5 && hoverAge >= gap * .032 ? 1 / (1 + gap * 1.6) : 0)
+        : active >= 0 && nearby < 4 && i !== slot ? 1 / (1 + nearby * 2) : 0
+      const { level, hot, pulse, lift, turn } = signals.advance(i, dt, reduce, highlighted, lightOnly ? 0 : preview)
       const strength = Math.abs(turn)
       lights[i] = view === 'expenses' ? strength * (1 - prepare) : 0
-      const glow = Math.max(hot, halo)
+      const glow = Math.max(hot, view === 'focus' && !reduce ? lift * .7 : halo)
       const pointed = i === probe
       const mark = rows[n]?.accent ?? (night ? 0xafada7 : 0x615f59)
       if (view === 'tasks') {
-        const indexMark = i % 18 === 0
+        const indexMark = i % (count / 8) === 0
         const gap = (i - slot + 1.5 * count) % count - count / 2
-        const spread = Math.sign(gap) * smooth(1 - Math.abs(gap) / 13) * rise
+        const spread = Math.sign(gap) * smooth(1 - Math.abs(gap) / 13) * smooth((flight + .15) / .32)
         const station = (i + feed + 2.1 * spread + count) % count
         const from = frames[Math.floor(station)], to = frames[(Math.floor(station) + 1) % count]
         fin.position.copy(from.center).lerp(to.center, station % 1)
@@ -214,80 +463,108 @@ export function createRibbon(camera, label) {
         const roll = a / 2 + .32 + time * .35 + pulse * .64 + turn * .74
         fin.rotateY(roll + .16 * Math.sin(2 * roll)).rotateX(.34 * Math.sin(roll))
         fin.position.z += glow * .2 + pulse * .3 + strength * .21 - Math.abs(spread) * .5
-        fin.scale.set(.66 + .07 * glow + .24 * lift + .1 * pulse + .09 * strength - .1 * level, .064, .29)
-        color.setHex(indexMark ? 0x52606d : night ? 0x8799a5 : 0xebe9e2)
-        color.lerp(paint.setHex(level < 0 ? 0xb36b45 : 0x658482), .8 * Math.abs(level))
+        fin.scale.set(.66, .05, .29)
+        const shade = .18 * (fin.position.x / 4.75) ** 4
+        color.setHex(night ? zinc : silver).lerp(paint.setHex(steel), shade)
+        color.lerp(paint.setHex(level < 0 ? 0xb36b45 : 0x658482), .22 * Math.abs(level))
         color.lerp(paint.setHex(0xf6f5f2), .34 * pulse + .48 * strength)
         ink.setHex(indexMark ? 0xc7b294 : mark)
         if (level < 0) ink.lerp(paint.setHex(0xe59654), -level)
       } else if (view === 'expenses') {
         const step = Math.floor(i / 3), lane = i % 3
-        const t = step / 47
+        const t = step / (links - 1)
         const gap = step - Math.floor(slot / 3)
         const part = prepare * smooth(1 - Math.abs(gap) / 8)
         const angle = t * tau * 3 + ledgerAngle + .64 * part
         const sign = lane === 0 ? 1 : lane === 1 ? -1 : 0
         const extent = .82 + .085 * hot + .09 * pulse + .27 * part
         radial.set(-axis.y * Math.cos(angle), axis.x * Math.cos(angle), Math.sin(angle))
-        fin.position.copy(axis).multiplyScalar((.5 - t) * 9.46 - .31 * Math.sign(gap) * part)
+        fin.position.copy(axis).multiplyScalar((.5 - t) * helixLength - .31 * Math.sign(gap) * part)
           .addScaledVector(radial, sign * extent)
+        if (i === slot) fin.position.addScaledVector(axis, side * .4 * prepare)
         // Orient each link along its own strand, not parallel to the rungs.
-        tangent.crossVectors(axis, radial).multiplyScalar(sign * .82 * tau * 3).addScaledVector(axis, -9.46).normalize()
+        tangent.crossVectors(axis, radial).multiplyScalar(sign * .82 * tau * 3).addScaledVector(axis, -helixLength).normalize()
         across.crossVectors(tangent, radial)
         fin.quaternion.setFromRotationMatrix(edge.makeBasis(tangent, radial, across))
-        fin.scale.set(sign ? .365 : .026 + .044 * level, sign ? .145 : 2 * extent, sign ? .29 : .095 + .08 * level)
-        color.setHex(sign ? (sign > 0 ? 0xf1ede4 : night ? 0x88959e : 0x515955) : 0xacb8c0)
+        fin.scale.set(sign ? .274 : .026 + .044 * level, sign ? .145 : 2 * extent, sign ? .29 : .095 + .08 * level)
+        color.setHex(sign ? (sign > 0 ? 0xf1ede4 : night ? 0x88959e : graphite) : 0xacb8c0)
         ink.setHex(rows[n]?.accent ?? (sign ? 0x807c74 : 0xc9bbaa))
         if (rows[n]) color.lerp(paint.setHex(mark), (sign ? .22 : .76) + pulse * .22)
         // The light strand gauges the full month; rungs retain the filtered category colours.
-        if (lane === 0 && step < 48 * usage) {
-          color.lerp(paint.setHex(usage > 1 ? 0xb36b45 : 0x438893), .64 * Math.min(1, 48 * usage - step))
+        if (lane === 0 && step < links * usage) {
+          color.lerp(paint.setHex(usage > 1 ? 0xb36b45 : 0x438893), .64 * Math.min(1, links * usage - step))
         }
         const drift = Math.max(0, Math.cos(t * 14 - ledgerAngle * 3.6))
         color.lerp(paint.setHex(0xf6f5f2), sign > 0 ? .18 * drift : .44 * drift ** 6)
         ink.lerp(paint, strength * .6)
       } else if (view === 'notes') {
-        const lane = i % 6 - 2.5, row = Math.floor(i / 6) - 11.5
-        const wave = Math.sin(.79 * time - row * .31 + lane * .42)
-        const distance = (row + lane * .72 - 8 * Math.sin(time * .45)) / 4
-        const crest = Math.exp(-distance * distance)
+        const lane = i % 6 - 2.5, row = (Math.floor(i / 6) - archiveMid) * .2
+        const wave = Math.sin(.76 * time - row * 1.28 + lane * .48)
+        const ridge = (row + lane * .24 - 1.86 * Math.sin(time * .48)) / 1.22
+        const crest = Math.exp(-ridge * ridge)
         const gap = Math.floor(i / 6) - Math.floor(slot / 6)
         const column = i % 6 - slot % 6
         const adjacent = smooth(1 - Math.hypot(gap / 6, column / 2)) * prepare
-        const part = Math.sin(Math.PI * smooth(prepare * 1.5 - Math.abs(gap) * .11))
-        fin.position.set(lane * 1.48 - row * .068 + .18 * Math.sign(column) * adjacent,
-          row * .2 + lane * .28 + wave * .032 + Math.sign(gap) * adjacent * .31
-            - .34 * prepare + .12 * part * (1 - rise) + (.12 * crest + .12 * strength) * (1 - prepare),
-          -row * .32 + .27 * hot + pulse * .48 - .69 * adjacent)
-        fin.rotation.set(-1.493 + level * .017 + wave * .012 + .14 * pulse + .1 * hot, -.13, .186, 'ZXY')
-        fin.scale.set(rows[n]?.kind === 'notes' ? 1 + .31 * level : 1.31, .78, .035 + .009 * level)
-        color.setHex(night ? 0x9baab2 : 0x49555d)
-        color.lerp(paint.setHex(night ? 0x455056 : 0xa6b1b3), (row + 11.5) / 23)
-        if (rows[n]?.kind === 'notes') color.lerp(paint.setHex(0xfff2db), .54 * level)
-        color.lerp(paint.setHex(0xedece6), .16 * crest + .48 * strength)
-        ink.setHex(rows[n] ? mark : 0x494e4c)
-        color.lerp(paint.setHex(0xbca88e), Math.max(adjacent, pulse * .46))
+        const height = .34 + .045 * wave + .31 * crest * (1 - prepare) + .15 * pulse + .1 * hot
+        fin.position.set(lane * 1.46 + .13 * Math.sign(column) * adjacent,
+          height - .39 * prepare + (i === slot ? .96 : -.33) * adjacent, -row - .22 * Math.sign(gap) * adjacent)
+          .applyQuaternion(rack)
+        fin.position.y += .12 * strength * (1 - prepare)
+        fin.quaternion.copy(rack)
+        fin.scale.set(1.05 + .08 * level, .034, .066 + .014 * level)
+        const sheen = (night ? .07 : .6) + .07 * wave + .22 * crest + .1 * level
+        color.setHex(steel).lerp(paint.setHex(silver), sheen)
+        color.lerp(paint.setHex(0xb6bec3), Math.max(adjacent, pulse * .46, Math.min(1, lift * 2.4)))
+        color.lerp(paint.setHex(0xf6f5f2), Math.max(.48 * strength, .88 * hot))
+        ink.setHex(rows[n] ? mark : graphite)
+        ink.lerp(paint, hot)
+        // Keep the slow wave on the silver edges; a blue sweep compounds through stacked faces.
+        crests[i] = Math.max(.1 + .43 * crest + .05 * wave, .58 * lift)
       } else {
         const theta = Math.PI / 2 - a - spin
         const wave = Math.sin(3 * a + spin * 2)
-        const flash = finished && !reduce ? Math.sin(Math.PI * smooth((focus.finishAge - u * .45) / .8)) : 0
-        const radius = 2.5 + .13 * pitch + .06 * wave + .17 * flash + .07 * strength
-        const spoke = i % 12 === 0
+        const spoke = i % dialStep === 0
+        // Each spoke opens its neighbours in both directions. Reverse the same travel to park.
+        const bank = .5 - .5 * Math.cos(tau * i / dialStep)
+        const open = mix(smooth((pitch - .38 * bank) / .62), .08, lock)
+        const flash = finish ? strike(u + spin / tau) : 0
+        const radius = 2.6 + .13 * open + .06 * wave + .12 * flash + .07 * strength + .07 * lock
+        lights[i] = 2.6 * open * (1 - open) * (1 - lock) + .23 * flash
         fin.position.set(radius * Math.cos(theta), radius * Math.sin(theta), (.12 + .26 * pitch) * wave + glow * .34)
-        fin.rotation.set(.32 + .33 * pitch + .14 * wave + glow * .12 + pulse * .24 + .32 * strength,
-          .21 * wave, theta + .19 + .28 * pitch + .32 * turn, 'ZXY')
-        fin.scale.set((spoke ? 1.13 : .96) + .33 * pitch + glow * .16 + .18 * level, .042, .126 + .018 * pitch)
-        color.setHex(spoke ? 0xb6bec3 : running ? 0x88959e : 0x52606d)
+        fin.rotation.set(.32 + .33 * open + .14 * wave + glow * .12 + pulse * .24 + .32 * strength + .42 * flash,
+          .21 * wave, theta + .19 + .28 * open + .32 * turn - .18 * lock + .21 * flash, 'ZXY')
+        fin.scale.set((spoke ? 1.23 : 1.06) + .33 * open + glow * .16 + .18 * level + .21 * flash, .033, .1 + .014 * pitch)
+        color.setHex(spoke ? 0xb6bec3 : running ? 0x88959e : steel)
         color.lerp(paint.setHex(0xe7b579), .9 * level)
         color.lerp(paint.setHex(0xd4dce0), pulse * .64 + strength * .38)
-        color.lerp(paint.setHex(signal), flash * .65)
+        color.lerp(paint.setHex(signal), Math.max(flash * .91, spoke ? .68 * lock : 0))
         ink.setHex(spoke ? signal : 0x8a9294)
       }
-      if (hot > 0) {
+      if (hot > 0 && view !== 'notes') {
         ink.lerp(paint.setHex(0xe6bc88), hot)
-        color.lerp(paint.setHex(night || view === 'notes' ? 0xf4f4ef : 0x52606d), glow * (pointed ? .88 : .47))
+        color.lerp(paint.setHex(night ? 0xf4f4ef : steel), glow * (pointed ? .88 : .47))
+      }
+      if (i === pressed && slot < 0) {
+        lights[i] = .88
+        if (!reduce) fin.position.y -= 3 * pixel
+      }
+      // Pass the catch light along the track, across whole rungs, or down the file lane.
+      if (slot >= 0 && slot === picked && !reduce && progress < .6) {
+        const gap = view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(slot / 3)) : distance
+        const flash = smooth(1 - Math.abs(progress - .13 - gap * .035) / .13) * smooth(1 - gap / 9)
+        lights[i] = Math.max(lights[i], flash)
+        if (view === 'tasks') fin.position.y += .28 * flash
+      }
+      if (!reduce && (face || close)) {
+        // Carry the break and its fragments with the track, before docking the sheet and tabs.
+        const along = view === 'notes' ? Math.floor(i / 6) / (count / 6)
+          : view === 'expenses' ? Math.floor(i / 3) / links : u
+        const wave = face * Math.sin(driftAge * 1.8 + tau * along) + close * Math.sin(time * .72 + tau * along)
+        fin.position.y += unit * .035 * wave
+        fin.rotateY(.055 * wave)
       }
       if (framing) lens.apply(fin)
+      if (bend) fin.position.y += bend.dy * prepare * (1 - face)
       if (!fold.done) transit(i)
       if (intro < 1) {
         const deploy = smooth((intro - (i % 12) * .021) / .76)
@@ -295,7 +572,7 @@ export function createRibbon(camera, label) {
         const radius = Math.min(width, height) * pixel * (.16 + .06 * smooth(intro / .35))
         target.position.set(radius * Math.cos(theta), radius * Math.sin(theta), 0)
         target.rotation.set(0, 0, theta)
-        target.scale.set(i % 12 ? .46 : .82, .052, .12)
+        target.scale.set(i % dialStep ? .46 : .82, .04, .12)
         fin.position.lerp(target.position, 1 - deploy)
         if (!origins[i].turned) origins[i].rotation.copy(target.quaternion)
         rotateFrom(origins[i], deploy)
@@ -303,22 +580,52 @@ export function createRibbon(camera, label) {
         ink.lerp(paint.setHex(0xb7aa97), 1 - deploy)
       }
       if (lift) {
-        fin.position.z += .74 * lift
-        fin.position.y += (view === 'notes' ? .42 : .21) * lift
-        fin.rotateX(.26 * lift)
+        const amount = view === 'focus' ? .48 * lift : lift
+        fin.position.z += .74 * amount
+        fin.position.y += (view === 'notes' ? .42 : .21) * amount
+        fin.rotateX(.26 * amount)
+      }
+      if (selected >= 0) lights[i] = Math.max(lights[i], lightOnly ? preview : lift)
+      if (reader) {
+        if (i === slot) {
+          const follow = smooth((flight + .08) / .58)
+          const roomX = Math.max(0, modelWidth * pixel / 2 - 1.65 * unit)
+          const roomY = Math.max(0, modelHeight * pixel / 2 - 1.3 * unit)
+          panX += (T.MathUtils.clamp(fin.position.x, -roomX, roomX) - fin.position.x) * follow
+          panY += (T.MathUtils.clamp(fin.position.y, -roomY, roomY) - fin.position.y) * follow
+        }
+        fin.position.x += panX
+        fin.position.y += panY
       }
       const flying = slot >= 0 && i >= first && i < first + 7
       if (i === slot) {
+        // The break is already in camera space, just before the sheet leaves the track.
+        scatterDebris(flight, unit, shift * pixel, side, face, pull, reduce, dt)
         // Orthographic depth alone is invisible. Lift a banked, half-open sheet above the track.
         const bank = rise * (1 - face)
-        const unfold = smooth((progress - .25) / .26)
-        fin.position.lerp(target.position.set(side * 1.38, Math.min(camera.top * .54, 2.05), 5.8), rise)
-        fin.position.lerp(target.position.set(0, 0, 8), face)
-        turnSheet(i, smooth((progress - .16) / .42))
+        const unfold = smooth((flight - .07) / .31)
+        const depart = view === 'tasks' ? rise : smooth((flight + .08) / .55)
+        const reach = view === 'notes' ? .74 : view === 'expenses' ? 1.85 : 1.38
+        if (bend) {
+          fin.position.x -= side * .65 * rise
+          fin.position.y += .28 * rise
+          fin.position.z = mix(fin.position.z, 5.8, rise)
+        } else fin.position.lerp(target.position.set(modelX * .6 + side * reach,
+          cardY ? modelY * .6 : Math.min(camera.top * .54, 2.05), 5.8), depart)
+        fin.position.lerp(target.position.set(cardX * pixel, -cardY * pixel, 8), face)
+        turnSheet(i, smooth(flight / .48))
         fin.position.x += pull * cardWidth * pixel * .23
         fin.rotateZ(side * .27 * bank - pull * .1).rotateX(-.52 * bank).rotateY(side * .44 * bank - pull * 1.12)
         fin.scale.lerp(target.scale.set(126 * pixel, 80 * pixel, .1), unfold)
         fin.scale.lerp(target.scale.set(cardWidth * pixel, cardHeight * pixel, .085), smooth(face))
+        if (transfer && flight > .2 && face < 1) {
+          const join = smooth((flight - .2) / .12)
+          fin.position.lerp(target.position.set((transfer.x * (1 - face) - shift) * pixel,
+            -transfer.y * (1 - face) * pixel, 8), join)
+          fin.scale.lerp(target.scale.set(mix(transfer.width, cardWidth, face) * pixel,
+            mix(transfer.height, cardHeight, face) * pixel, .085), join)
+          fin.quaternion.slerp(flat, join)
+        }
         color.lerp(paint.setHex(accent), bank * .75)
         color.lerp(paint.setHex(night ? 0x30363b : 0xfffefa), face)
         ink.lerp(paint.setHex(accent), prepare)
@@ -327,18 +634,39 @@ export function createRibbon(camera, label) {
         const wing = i - first - Number(i > slot)
         const sign = wing < 3 ? -1 : 1
         const rank = sign < 0 ? 2 - wing : wing - 3
-        const dock = smooth((progress - .36 - rank * .065) / .48)
-        const reach = Math.min(74, (width - cardWidth) * .42) * (1 - rank * .22)
+        const dock = smooth((flight - .21 - rank * .085) / .58)
+        const snap = catchLight(rank, flight)
+        const reach = Math.min(74, (width - cardWidth) * .42) * (1 - rank * .22) + 14 * snap
+        lights[i] = Math.max(lights[i], snap)
         const x = sign * (cardWidth + reach - 8) / 2 + pull * reach * .42
-        const y = sign * (rank - 1.6) * cardHeight * .113
-        fin.position.lerp(target.position.set(x * pixel, y * pixel, 5.2 - rank * .18), dock)
+        const y = sign * (rank - 1.6) * (cardHeight * .113 + 5 * snap)
+        fin.position.lerp(target.position.set((cardX + x) * pixel, (y - cardY) * pixel, 5.2 - rank * .18), dock)
         fin.position.y += Math.sin(Math.PI * dock) * (.9 - rank * .23)
         turnSheet(i, dock)
         fin.rotateY(sign * .32 * dock)
         fin.scale.lerp(target.scale.set((reach + 8) * pixel, cardHeight * .079 * pixel, .09), dock)
-        color.lerp(paint.setHex(rank === 0 ? 0xb3bcc0 : 0x52606d), dock)
+        color.lerp(paint.setHex(rank === 0 ? 0xb3bcc0 : steel), dock)
         ink.lerp(paint.setHex(accent), dock)
-      } else color.multiplyScalar(1 - .54 * face)
+      } else {
+        color.multiplyScalar(1 - .54 * face)
+        if (slot >= 0 && flight > 0 && (flight < 1 || pull || (latchAge > 0 && latchAge < 1))) {
+          // Follow the outgoing slot even when a page turn has already selected the next one.
+          const gap = view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(slot / 3)) : slotDistance(i, slot)
+          const reach = gap / (view === 'tasks' ? 14 : 7)
+          if (reach < 1) {
+            const weight = smooth(1 - reach)
+            const release = smooth(1 - Math.abs(flight - .29 - .44 * reach) / .26)
+            const echo = catchLight(2 * reach, flight)
+            const strain = weight * (pull + side * (.58 * echo - .46 * release))
+            const lift = weight * (.27 * release + .18 * echo + .14 * Math.abs(pull))
+            fin.position.x += unit * .45 * strain
+            fin.position.y += unit * lift
+            fin.position.z += unit * 1.4 * lift
+            fin.rotateY(-.48 * strain).rotateX(lift)
+            lights[i] = Math.max(lights[i], 2.8 * lift)
+          }
+        }
+      }
       fin.position.x += shift * pixel
       fin.updateMatrix()
       const m = fin.matrix.elements
@@ -348,7 +676,7 @@ export function createRibbon(camera, label) {
         m[12] = T.MathUtils.clamp(m[12], -room(0, camera.right), room(0, camera.right))
         m[13] = T.MathUtils.clamp(m[13], -room(1, camera.top), room(1, camera.top))
       }
-      if (i === slot && picked === i) {
+      if (i === slot && (picked === i || picked < 0 || label.style.opacity > 0)) {
         const w = cardWidth * pixel, h = cardHeight * pixel
         label.style.opacity = print
         label.style.pointerEvents = print === 1 ? '' : 'none'
@@ -356,22 +684,41 @@ export function createRibbon(camera, label) {
       }
       fin.matrix.toArray(poses, i * 16)
       color.toArray(tints, i * 3)
+      if (splitFin(i, slot, first, flight, pull, unit, reduce)) {
+        // The intact inlays must not bridge the gaps between pieces.
+        edge.makeScale(0, 0, 0)
+        contacts.setMatrixAt(i, edge)
+        tabs.setMatrixAt(i, edge)
+        continue
+      }
+      const part = pieces[order.length]
+      part.slot = i
+      part.matrix.copy(fin.matrix)
+      part.color.copy(color)
+      part.light = lights[i]
+      part.left = part.right = 0
+      part.fracture.set(0, 0, 0, 0)
+      part.poly.set(0, 0)
+      order.push(part)
       const strip = mix(.033, .012, weights.archive)
-      edge.makeScale(strip, 1.008, 1.008).setPosition(.4, 0, 0)
+      edge.makeScale(strip, .268, .268).setPosition(.4, .37, .37)
       edge.premultiply(fin.matrix)
       contacts.setMatrixAt(i, edge)
       contacts.setColorAt(i, ink)
-      edge.makeScale(.08 + (i % 4) * .033, .085, 1.008).setPosition(-.31, .38, 0)
+      edge.makeScale(.08 + (i % 4) * .033, .085, .268).setPosition(-.31, .38, .37)
       tabs.setMatrixAt(i, edge.premultiply(fin.matrix))
       tabs.setColorAt(i, ink)
       // The fixed outer scale drains clockwise, independent of blade speed.
-      if (ticks.visible) {
+      if (gauge > 0) {
         const theta = Math.PI / 2 - a
         const lit = finished || (focus.active && u >= 1 - focus.remaining)
-        const major = i % 12 === 0
-        const length = major ? .21 : .095
+        const major = i % dialStep === 0
+        const flash = finish ? strike(u) : 0
+        const extension = major ? .21 * Math.max(lock, flash) : .09 * flash
+        const length = (major ? .21 : .095) + extension
+        const radius = 3.76 - extension / 2
         edge.makeRotationZ(theta).scale(target.scale.set(length * gauge, major ? .044 : .033, .048))
-          .setPosition(3.62 * Math.cos(theta), 3.62 * Math.sin(theta), 0)
+          .setPosition(radius * Math.cos(theta), radius * Math.sin(theta), 0)
         ticks.setMatrixAt(i, edge)
         const litInk = major || !running ? signal : night ? 0xbcb5a8 : 0x756d63
         const dimInk = night ? (major ? 0xafada7 : 0x494e4c) : (major ? 0x77756e : 0xc4c2bb)
@@ -379,24 +726,54 @@ export function createRibbon(camera, label) {
       }
     }
     // Transparent instances share one draw. Sort only the GPU stream, never the record slots.
-    order.sort((a, b) => poses[a * 16 + 14] - poses[b * 16 + 14] || a - b)
-    for (let i = 0; i < count; i++) {
-      plates.setMatrixAt(i, edge.fromArray(poses, order[i] * 16))
-      plates.setColorAt(i, color.fromArray(tints, order[i] * 3))
-      reflection.setX(i, lights[order[i]])
+    order.push(...debris)
+    order.sort((a, b) => a.matrix.elements[14] - b.matrix.elements[14] || a.slot - b.slot)
+    plates.count = files.count = order.length
+    ticks.count = files.visible ? order.length : count
+    for (let i = 0; i < order.length; i++) {
+      const { slot: id, matrix, color, light, left, right, fracture, poly } = order[i]
+      plates.setMatrixAt(i, matrix)
+      plates.setColorAt(i, color)
+      reflection.setX(i, light)
+      slopes.setXY(i, left, right)
+      shapes.setXYZW(i, fracture.x, fracture.y, fracture.z, fracture.w)
+      polyShapes.setXY(i, poly.x, poly.y)
+      if (files.visible) {
+        const unfold = smooth((weights.archive - .5 - .27 * rowDistance(id)) / .23)
+        const retract = slot >= 0 && id >= first && id < first + 7 ? smooth(progress / .25) : 0
+        const extent = unfold * reveal * (1 - retract)
+        if (id < 0 || !extent) {
+          edge.makeScale(0, 0, 0)
+          files.setMatrixAt(i, edge)
+          ticks.setMatrixAt(i, edge)
+          continue
+        }
+        edge.copy(matrix)
+        // The rotor scale and the archive's fine, unlit top edges never appear together.
+        trim.makeScale(.96, .31 * extent, .29 * extent).setPosition(0, .45, .34)
+        ticks.setMatrixAt(i, trim.premultiply(edge))
+        const highlight = Math.max(light, depth * crests[id] * (1 - prepare))
+        ticks.setColorAt(i, paint.setHex(0xb6bec3).lerp(flatWhite, highlight * 1.7))
+        const m = edge.elements
+        const height = extent * lens.scale
+        edge.scale(target.scale.set(.995, height / Math.hypot(m[4], m[5], m[6]), .96))
+        edge.setPosition(m[12] - m[4] / 2, m[13] - m[5] / 2, m[14] - m[6] / 2)
+        files.setMatrixAt(i, edge)
+        files.setColorAt(i, color)
+      }
     }
-    reflection.needsUpdate = true
+    polyShapes.needsUpdate = shapes.needsUpdate = slopes.needsUpdate = reflection.needsUpdate = true
     for (const mesh of root.children) {
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true
       mesh.boundingSphere = null
     }
     const card = slot < 0 ? 'closed' : slot === picked && print === 1 ? 'open' : 'moving'
-    const busy = view === 'focus' ? moving || signals.moving : card === 'open' && (tug.moving || lens.moving || signals.moving)
+    const busy = view === 'focus' ? moving || signals.moving || shine.moving : card === 'open' && !reduce
     return { phase, moving: busy, settled: fold.done, card, probe }
   }
   return {
-    root, poses, lens, project, advance: fold.advance, advancePickup, update,
+    root, poses, order, debris, lens, project, advance: fold.advance, advancePickup, update,
     get switching() { return signals.switching },
     setRows(next, nextView, filter, transition, activity) {
       view = nextView
@@ -406,21 +783,35 @@ export function createRibbon(camera, label) {
       near = hover = -1
       if (selected < 0) lens.aim()
     },
-    select(row, slot) {
+    select(row, slot, source) {
       near = hover = -1
+      mouse = null
       if (row < 0) {
         picked = -1
+        nextBend = null
+        lens.lead()
         lens.aim()
       } else if (row !== selected || slot !== undefined || recordAt(picked, rows.length, view) !== row) {
+        paging = slot === undefined
+        if (!paging && picked >= 0 && picked !== slot) {
+          const [u, v] = project(slot)
+          lens.lead(2 * u - 1, 1 - 2 * v)
+        } else lens.lead()
         picked = slot ?? slotAt(row, rows.length)
-        frameSlot(picked)
-        label.style.opacity = 0
+        nextBend = view === 'tasks' && source ? taskBend(picked, source) : null
+        if (nextBend) lens.aim()
+        else frameSlot(picked)
+        if (paging || label.hidden) label.style.opacity = 0
         label.style.pointerEvents = 'none'
       }
       selected = row
     },
     reset(stationChange) {
       picked = selected = near = hover = rotorHover = -1
+      hoverSlot = -1
+      mouse = null
+      shine.snap(0)
+      bend = nextBend = null
       lens.reset()
       tug.snap(0)
       pickup(-1, 0, true)
@@ -440,23 +831,29 @@ export function createRibbon(camera, label) {
     hover(row, slot = -1, x, y) {
       hover = row
       near = slot
-      if (selected >= 0) return
+      mouse = x === undefined ? null : { x, y }
+      if (selected >= 0 || view === 'focus') return
       if (x !== undefined) lens.aim(x, y, row >= 0)
       else frameSlot(row < 0 ? -1 : slotAt(row, rows.length))
     },
     hoverRotor(slot) {
       rotorHover = slot
-      return signals.hours[Math.floor(slot / 6)]
+      const hour = signals.hourAt(slot)
+      return { hour, minutes: signals.hours[hour] }
     },
     anchor(row) {
       return project(row === hover && near >= 0 ? near : slotAt(row, rows.length))
     },
     hit(x, y, usePreview = false) {
       // The preview lifts the fin away from the cursor, exposing its neighbor.
-      if (usePreview && selected < 0 && near >= 0 && hover >= 0) return { slot: near, row: hover }
+      if (usePreview && near >= 0 && hover >= 0 && hover !== selected) return { slot: near, row: hover }
       cursor.setFromCamera(pointer.set(x, y), camera)
-      const direct = order[cursor.intersectObject(plates, false)[0]?.instanceId]
-      if (direct !== undefined) return { slot: direct, row: recordAt(direct, rows.length, view) }
+      const pick = mesh => cursor.intersectObject(mesh, false).find(hit => order[hit.instanceId].slot >= 0)
+      const hit = pick(plates) ?? (files.visible && pick(files))
+      if (hit) {
+        const direct = order[hit.instanceId].slot
+        return { slot: direct, row: recordAt(direct, rows.length, view) }
+      }
       // Rhine accepts a small screen-space margin around a plate, which makes
       // picking usable on narrow layouts and when a fin is partly occluded.
       const reach = Math.min(.14, 60 / Math.max(1, camera.right * 2))

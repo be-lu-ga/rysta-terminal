@@ -27,6 +27,7 @@ export async function zoomFilters(browser, url) {
     const number = await first.locator('.slip-index').boundingBox()
     await page.mouse.click(number.x + number.width / 2, number.y + number.height / 2)
     await page.waitForSelector('#world.reading[data-card=open]')
+    assert.equal(await page.locator('#panel .period-modes').evaluate(el => el.getAnimations().length), 0)
     const check = page.locator('#cassette [data-act=check]')
     await check.press('Space')
     await page.waitForSelector('#cassette [aria-checked=true]:focus')
@@ -56,6 +57,11 @@ export async function zoomFilters(browser, url) {
     assert.equal(await page.innerText('#figure-stat'), '没有符合条件的任务')
     assert.ok(await page.locator('.figure-readout').evaluate(el => el.scrollWidth <= el.clientWidth),
       'empty task readout overlaps the lens controls')
+    assert.ok(await page.locator('#figure-stat').evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      return range.getClientRects().length === 1
+    }), 'model name squeezed the empty task readout onto multiple lines')
     await page.click('#panel [data-act=present]')
     assert.equal(await page.getAttribute('#world', 'data-zoom'), '1.25')
     await page.locator('#world').click()
@@ -77,6 +83,64 @@ export async function zoomFilters(browser, url) {
     assert.equal(await page.locator('.slip[data-state=done]').count(), 0)
   } finally {
     await page.close()
+  }
+}
+
+async function checkPeriodDock(page) {
+  const modes = page.locator('#panel .period-modes')
+  const side = await modes.boundingBox()
+  for (const opening of [true, false]) {
+    await modes.evaluate(el => {
+      window.periodPath = []
+      const row = document.querySelector('.entries > .slip')
+      const source = row.getBoundingClientRect()
+      const card = document.querySelector('#cassette')
+      const sample = () => {
+        const box = el.getBoundingClientRect()
+        const sheet = card.getBoundingClientRect()
+        const gap = source.left - sheet.x - sheet.width / 2
+        const face = document.querySelector('.transfer-face')?.getBoundingClientRect()
+        window.periodPath.push({ x: box.x, y: box.y, scroll: el.closest('#panel').scrollLeft,
+          origin: face?.width ? face.x : null,
+          expanding: face && face.width > source.width + 10 && face.width < 470 &&
+            face.x < source.x - 20 && Math.abs(face.x - sheet.x) < 2 && Math.abs(face.width - sheet.width) < 2,
+          moved: Math.abs(box.x - source.x),
+          duration: el.getAnimations()[0]?.effect.getTiming().duration,
+          beside: face?.width && sheet.width > 60 && sheet.height > 30 && gap > 0 && gap < 130 &&
+            Math.abs(sheet.y + sheet.height / 2 - source.y - source.height / 2) < 60,
+          live: el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) })
+        window.periodFrame = requestAnimationFrame(sample)
+      }
+      sample()
+    })
+    if (opening) await page.locator('.slip > [data-act=extract]').first().press('Enter')
+    else await page.keyboard.press('Escape')
+    await page.waitForSelector(opening ? '#world.reading[data-card=open]' : '#world[data-card=closed]:not(.reading)')
+    await page.evaluate(() => Promise.all(document.querySelector('.panel-controls').getAnimations({ subtree: true })
+      .map(a => a.finished)))
+    const path = await page.evaluate(() => {
+      cancelAnimationFrame(window.periodFrame)
+      return window.periodPath
+    })
+    const end = await modes.boundingBox()
+    const top = opening ? end : path[0]
+    assert.ok(top.x < side.x - 300 && top.y < side.y)
+    assert.ok(path.some(p => p.duration >= 450 && p.duration <= 550), 'period bar moved too quickly')
+    assert.ok(path.some(p => p.expanding), 'side card never became the reading surface')
+    if (opening) {
+      const jump = path.findIndex((p, i) => i && p.x > path[i - 1].x + 1)
+      assert.equal(jump, -1, `period bar jumped back towards the sidebar: ${path[jump - 1]?.x} → ${path[jump]?.x}`)
+      const firstExpand = path.findIndex(p => p.expanding)
+      assert.ok(firstExpand >= 0 && path[firstExpand].x > top.x + 50,
+        'period bar ran ahead of the side card')
+    }
+    if (opening) assert.ok(Math.abs(path.find(p => p.origin !== null).origin - side.x) < 2, 'side card jumped on its first frame')
+    const midway = path.filter(p => p.x > top.x + 50 && p.x < side.x - 100)
+    assert.ok(midway.length && midway.every(p => p.live),
+      `period controls jumped or were clipped moving ${opening ? 'to the top' : 'back to the side'}`)
+    assert.ok(path.every(p => !p.scroll), 'the returning row scrolled the period controls sideways')
+    if (opening) assert.ok(path.some(p => p.beside), 'the sheet did not unfold beside the visible task')
+    else assert.deepEqual(end, side)
   }
 }
 
@@ -130,6 +194,22 @@ export async function periodMotion(browser, url) {
     assert.equal(await page.textContent('.rotor-time .time-left'), '25:00')
     await page.click('nav a[href="#tasks"]')
     await page.waitForSelector('#world[data-form=mobius][data-fold=done]')
+    await checkPeriodDock(page)
+    // A low but clickable header should not pull the rest of its row into view on pickup.
+    await page.setViewportSize({ width: 920, height: 600 })
+    const low = page.locator('.slip > [data-act=extract]').nth(3)
+    await low.evaluate(el => {
+      el.scrollIntoView({ block: 'end' })
+      el.closest('#panel').scrollTop += 16
+    })
+    const header = await low.boundingBox()
+    const y = await page.locator('#panel').evaluate(el => el.scrollTop)
+    await page.mouse.click(header.x + header.width / 2, header.y + header.height / 2)
+    await page.waitForSelector('#world.reading')
+    assert.equal(await page.locator('#panel').evaluate(el => el.scrollTop), y, 'pickup scrolled the toolbar before docking')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#world[data-card=closed]:not(.reading)')
+    await page.setViewportSize({ width: 1440, height: 900 })
     assert.ok(await page.evaluate(() => {
       document.querySelector('#panel [data-period=month]').click()
       const button = document.querySelector('.slip-body .focus-task')
@@ -168,11 +248,24 @@ export async function periodChecks(browser, url) {
     assert.deepEqual(await getTotals(), ['3 / 8', '60 MIN', '¥20.50', '04'])
     await choose('month')
     assert.deepEqual(await getTotals(), ['4 / 9', '180 MIN', '¥236.80', '08'])
+    const peak = page.locator('.home-card-ledger .trace i.peak').first()
+    await peak.hover()
+    assert.equal(await page.getAttribute('.home-card-ledger em', 'data-reading'), await peak.getAttribute('data-reading'))
     await step('earlier')
     assert.deepEqual(await getTotals(), ['0 / 0', '00 MIN', '¥0.00', '00'])
     await step('present')
     await choose('week')
     assert.deepEqual(await getTotals(), ['4 / 10', '180 MIN', '¥135.30', '07'])
+    const caption = page.locator('.home-card-notes em')
+    // Adjacent empty weeks have identical counts, but their dates must still advance.
+    for (const monday of ['01-04', '01-11']) {
+      await step('later')
+      await page.locator('.home-card-notes .trace i').first().hover()
+      assert.equal(await caption.getAttribute('data-reading'), `${monday} · 0 篇`)
+      await page.mouse.move(1, 1)
+      assert.equal(await caption.getAttribute('data-reading'), null)
+    }
+    await step('present')
     for (const [view, n] of Object.entries({ tasks: 10, focus: 6, expenses: 6, notes: 7 })) {
       await page.click(`.home-card[href="#${view}"]`)
       await page.waitForSelector('#panel [data-period=week][aria-pressed=true]')
@@ -202,6 +295,15 @@ export async function periodChecks(browser, url) {
           assert.equal(await count(), 6)
         }
         if (view === 'notes') {
+          const source = page.getByRole('combobox', { name: '档案来源' })
+          assert.equal(await source.inputValue(), 'notes')
+          for (const [kind, count] of [['tasks', 10], ['sessions', 6], ['notes', 7]]) {
+            await source.selectOption(kind)
+            assert.equal(await page.locator(`.slip[data-kind="${kind}"]`).count(), count)
+            assert.ok(await source.evaluate(el => el === document.activeElement))
+            assert.equal(await page.getAttribute('nav [aria-current=page]', 'href'), '#notes')
+            assert.equal(await page.getAttribute('#panel [aria-pressed=true]', 'data-period'), 'week')
+          }
           await page.fill('.search input', '串口')
           assert.equal(await count(), 2)
         }

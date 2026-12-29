@@ -7,9 +7,10 @@ import { ledgerChecks } from './ledger.mjs'
 import { assistantChecks, smartCaptureChecks } from './assistant.mjs'
 import { reviewChecks } from './review.mjs'
 import { growthChecks, growthFallback } from './growth.mjs'
-import { storedRaw } from './storage-helper.mjs'
+import { stored, storedRaw } from './storage-helper.mjs'
 import { storageChecks } from './storage.mjs'
 import { periodChecks, periodMotion, zoomFilters } from './periods.mjs'
+import { metalChecks } from './metal.mjs'
 
 const url = process.env.BASE_URL || 'http://127.0.0.1:4317/'
 const browser = await chromium.launch({
@@ -30,6 +31,10 @@ async function open(viewport, hash = '', mobile = false) {
 
 async function home(page, name, cold = true) {
   await page.waitForSelector('.home-dashboard')
+  const demo = new URL(page.url()).searchParams.get('demo') === '1'
+  assert.equal(await page.locator('a[href^="#"]:visible').count(), demo ? 13 : 12, 'duplicate workspace links')
+  assert.equal(await page.locator('.notes .more').isVisible(), demo)
+  assert.ok(await page.locator('.tasks .more').isVisible())
   assert.equal(await page.title(), 'Rysta 的数字终端')
   assert.equal(await page.textContent('.brand-copy b'), await page.title())
   await page.waitForFunction(() => document.querySelector('#world').dataset.ready === undefined)
@@ -58,10 +63,17 @@ async function home(page, name, cold = true) {
   await page.screenshot({ path: `.work/${name}-workspace.png`, fullPage: true })
 }
 
+async function modelNavigation(page, view, caption) {
+  assert.equal(await page.locator('a[href^="#"]:visible').count(), 7, `duplicate ${view} navigation`)
+  assert.deepEqual(await page.locator('nav a[aria-current=page]').evaluateAll(links => links.map(a => a.hash)), [`#${view}`])
+  assert.equal(await page.innerText('#figure-name'), caption)
+}
+
 async function focus(page, name) {
   await page.goto(`${url}#focus`)
   await page.waitForSelector('body[data-view=focus] #world[data-ready]')
   await page.waitForSelector('#world[data-dial=true]')
+  await modelNavigation(page, 'focus', '02 / TURBINE · 计时叶轮')
   const state = await page.evaluate(() => ({
     times: [...document.querySelectorAll('.time-left')].filter(el => {
       const style = getComputedStyle(el)
@@ -88,6 +100,23 @@ async function focus(page, name) {
   await page.click('.rotor-time button')
   await page.waitForSelector('#world[data-phase=running]')
   await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true })
+  const restart = page.getByRole('button', { name: '重置计时' })
+  assert.equal(await restart.count(), 1, 'missing focus timer reset')
+  await restart.click()
+  assert.match(await page.innerText('#editor'), /重置后本轮不计入档案/)
+  await page.keyboard.press('Escape')
+  assert.equal(await page.getAttribute('#world', 'data-phase'), 'running')
+  if (name === 'mobile') {
+    await page.click('.rotor-time button')
+    await page.waitForSelector('#world[data-phase=paused]')
+  }
+  await restart.click()
+  await page.click('#editor [data-act=confirm]')
+  await page.waitForSelector('#world[data-phase=idle]')
+  assert.equal(await page.textContent('.rotor-time .time-left'), '25:00')
+  const data = await stored(page)
+  assert.deepEqual(data.timer, { minutes: 25, remaining: 1500000, until: 0 })
+  assert.deepEqual(data.sessions, [])
 }
 
 async function wings(page) {
@@ -104,10 +133,16 @@ async function checkRetreat(page, action) {
   await page.waitForSelector('#world:is(.reading,.magnified)')
   const motion = await page.evaluate(() => {
     const rows = [...document.querySelectorAll('.slip')]
-    return rows.map(row => row.getAnimations().find(a => a.transitionProperty === 'transform'))
-      .filter(Boolean).map(a => a.effect.getTiming().delay)
+    return rows.flatMap(row => {
+      const slide = row.getAnimations().find(a => a.transitionProperty === 'transform')
+      return slide ? [{ delay: slide.effect.getTiming().delay, source: row.classList.contains('active') }] : []
+    })
   })
-  assert.ok(new Set(motion).size > 1, 'side lists vanished without a staggered retreat')
+  assert.ok(new Set(motion.map(m => m.delay)).size > 1, 'side lists vanished without a staggered retreat')
+  if (await page.locator('#world.reading').count()) {
+    const source = motion.find(m => m.source)
+    assert.ok(source && motion.every(m => m.delay <= source.delay), 'source left before its neighbours')
+  }
   await page.waitForSelector('#panel .slip', { state: 'hidden' })
   const away = await wings(page)
   assert.ok(rest.left - away.left > 100 && away.right - rest.right > 100, 'lists did not separate')
@@ -135,6 +170,7 @@ async function checkReadingSpace(page) {
 async function previewNote(page) {
   await page.click('nav a[href="#notes"]')
   await page.waitForSelector('#world[data-form=archive][data-fold=done][data-card=closed]')
+  await modelNavigation(page, 'notes', '04 / ARCHIVE · 档案阵列')
   const rest = await wings(page)
   const row = page.locator('.port .slip').first()
   const box = await row.boundingBox()
@@ -172,10 +208,12 @@ async function previewNote(page) {
 async function inspectModel(page, name) {
   await page.click('.home-card-tasks')
   await page.waitForSelector('#world[data-form=mobius][data-intro=done]')
+  await modelNavigation(page, 'tasks', '01 / MOBIUS · 莫比乌斯环')
   const box = await page.locator('#world').boundingBox()
+  const scroll = await page.evaluate(() => scrollY)
   const x = box.x + box.width / 2, y = box.y + box.height / 2
-  const snap = async phase => {
-    const png = await page.screenshot({ path: `.work/${name}-${phase}.png`, clip: box, scale: 'css' })
+  const snap = async (phase, clip = box) => {
+    const png = await page.screenshot({ path: `.work/${name}-${phase}.png`, clip, scale: 'css' })
     return page.evaluate(async bytes => {
       const image = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))]))
       const canvas = document.createElement('canvas')
@@ -224,7 +262,7 @@ async function inspectModel(page, name) {
     await page.waitForSelector('#leaders g.linked')
     const labels = await page.evaluate(() => {
       const css = s => getComputedStyle(document.querySelector(s))
-      return [css('.forms a[aria-current] svg').color === css('.forms a[aria-current]').color,
+      return [css('#figure-name').color === css('.figure').color,
         css('.figure .bars').backgroundColor === 'rgba(0, 0, 0, 0)',
         css('#leaders .linked circle').fill !== css('nav a[aria-current] svg').backgroundColor]
     })
@@ -298,15 +336,18 @@ async function inspectModel(page, name) {
   assert.equal(await zoom(), near)
   await page.click('[data-act=fit]')
   await page.waitForSelector('#world[data-zoom="1.00"]')
-  assert.deepEqual(await page.locator('#world').boundingBox(), box)
+  const restored = await page.locator('#world').boundingBox()
+  // Mobile returns focus to the source row, which may scroll the document.
+  const scrolled = name === 'mobile' ? await page.evaluate(() => scrollY) - scroll : 0
+  assert.deepEqual({ ...restored, y: restored.y + scrolled }, box)
   assert.ok(await page.locator('#panel').isVisible())
   if (name === 'mobile') {
     const cdp = await page.context().newCDPSession(page)
-    const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y }] : [] })
+    const touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ? [{ x, y: y - scrolled }] : [] })
     await touch('touchStart', x)
     await touch('touchMove', x + 85)
     await page.waitForTimeout(350)
-    const moved = await snap('drag')
+    const moved = await snap('drag', restored)
     assert.ok(start.filter((n, i) => Math.abs(n - moved[i]) > 25).length > 200)
     await touch('touchEnd')
     assert.ok(await page.locator('#cassette').isHidden())
@@ -334,21 +375,50 @@ async function inspectModel(page, name) {
       })
     }, { bytes: png.toString('base64'), box })
     assert.ok(sides.every(n => n > 50), `no model in the old gutters: ${sides}`)
+    const summary = page.locator('#figure-preview')
+    let targetX
+    for (const side of [1, -1]) {
+      targetX = x + side * box.width * .6
+      await page.mouse.move(targetX, y)
+      if (await summary.isVisible()) break
+    }
+    assert.ok(await summary.isVisible(), 'no target preview beside the open card')
+    const target = page.locator('.slip.linked')
+    const next = await target.getAttribute('data-id')
+    assert.ok((await summary.textContent()).includes(await target.locator('.row-link span').textContent()))
+    assert.equal(await page.textContent('.paper-title'), title)
+    assert.equal(await page.locator('#cassette :focus').count(), 1)
+    await page.waitForTimeout(220)
+    await page.mouse.move(targetX + 1, y)
+    assert.equal(await target.getAttribute('data-id'), next, 'small movement lost the preview')
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.waitForSelector('#world[data-card=open] ~ #cassette:not([inert])')
+    assert.equal(await page.getAttribute('.paper-card', 'data-id'), next, 'click missed the lifted preview')
+    assert.ok(await summary.isHidden())
     await page.evaluate(() => {
       window.__closingFrames = []
       const world = document.querySelector('#world')
+      const sheet = document.querySelector('#cassette')
       const sample = () => {
-        window.__closingFrames.push({ card: world.dataset.card, width: world.getBoundingClientRect().width })
+        window.__closingFrames.push({ card: world.dataset.card, width: world.getBoundingClientRect().width,
+          ink: sheet.hidden ? 0 : Number(getComputedStyle(sheet).opacity), inert: sheet.inert })
         if (world.dataset.card !== 'closed') requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
     })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#world[data-card=moving]')
+    await page.mouse.move(x, y)
     await page.waitForSelector('#world[data-card=closed]')
+    assert.equal(await page.locator('.slip > [data-act=extract]:focus').count(), 1,
+      'moving over a returning sheet cancelled focus restoration')
     const closingFrames = await page.evaluate(() => window.__closingFrames)
     const movingFrames = closingFrames.filter(frame => frame.card === 'moving')
     assert.ok(movingFrames.length > 0, 'closing skipped the moving state')
+    assert.ok(movingFrames.some(frame => frame.ink > 0 && frame.ink < 1 && frame.inert),
+      'reading face vanished before the sheet began returning')
+    assert.ok(await page.locator('#cassette').isHidden())
     assert.ok(movingFrames.every(frame => frame.width === page.viewportSize().width),
       `canvas collapsed before the sheet returned: ${JSON.stringify(movingFrames)}`)
     assert.deepEqual(await page.locator('#world').boundingBox(), box)
@@ -377,6 +447,7 @@ async function demo(page, name) {
   await inspectModel(page, name)
   await page.click('.home-card-ledger')
   await page.waitForSelector('#world[data-form=helix][data-intro=done]')
+  await modelNavigation(page, 'expenses', '03 / HELIX · 双螺旋')
   assert.equal(await page.locator('#panel .slip').count(), 10)
   await page.locator('#panel [data-act=extract]').first().click()
   await page.waitForSelector('#world[data-card=open]')
@@ -394,7 +465,7 @@ try {
   const desktop = await open({ width: 1440, height: 900 })
   await home(desktop, 'desktop')
   await demo(desktop, 'desktop')
-  await desktop.click('.home-action[href="#tasks"]')
+  await desktop.locator('.home-card-tasks').press('Enter')
   await desktop.waitForSelector('body[data-view=tasks] #world[data-ready]')
   assert.equal(await desktop.locator('.panel').isVisible(), true)
   await focus(desktop, 'desktop')
@@ -410,7 +481,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
-  for (const check of [periodChecks, periodMotion, zoomFilters, editing, journey, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks]) {
+  for (const check of [metalChecks, periodChecks, periodMotion, zoomFilters, editing, journey, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks]) {
     await check(browser, url)
     console.log(`${check.name} passed`)
   }

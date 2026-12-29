@@ -73,19 +73,14 @@
     </section>
     <section class="stage" aria-label="今日工作台">
       <section class="home-dashboard" aria-labelledby="workspace-title">
-        <div class="home-kicker"><span class="bars"></span><span>RYSTA / FIELD NOTES</span><time id="home-clock"></time></div>
-        <div class="home-title">
-          <div>
-            <h1 id="workspace-title">今日工作台</h1>
-            <p class="home-lede" id="home-brief" aria-live="polite"></p>
-          </div>
-          <div class="period-modes" role="group" aria-label="工作台周期"></div>
+        <div class="home-kicker">
+          <span class="bars"></span><span>RYSTA / FIELD NOTES</span>
+          <span class="demo-notice" hidden>演示数据 · 刷新后还原</span>
         </div>
-        <div class="home-actions">
-          <a class="primary home-action" href="#focus"><i data-icon="Timer"></i><span id="home-focus-action">进入专注</span></a>
-          <a class="home-action secondary" href="#tasks"><span id="home-task-action">今日任务</span><i data-icon="ArrowRight"></i></a>
-          <button class="home-action secondary" data-act="review"><i data-icon="CalendarCheck"></i><span>本周回顾</span></button>
-          <span class="home-status"><i class="dot"></i><span id="home-status">LOCAL / READY</span></span>
+        <div class="home-title">
+          <h1 id="workspace-title">今日工作台</h1>
+          <div class="period-modes" role="group" aria-label="工作台周期"></div>
+          <p class="home-lede" id="home-brief" aria-live="polite"></p>
           <div class="period-nav" hidden></div>
         </div>
         <div class="home-grid">
@@ -112,21 +107,11 @@
         </div>
         <div class="home-footer">
           <span><b>FIELD NOTE</b> <span id="home-note-line">今天的工作台已准备好。</span></span>
-          <span class="home-footer-code">LOCAL STORAGE / RYSTA·1</span>
-        </div>
-        <div class="archive-links">
-          <a href="#growth"><i data-icon="ChartNoAxesCombined"></i>成长档案<i data-icon="ArrowUpRight"></i></a>
-          <a href="#github"><i data-icon="Github"></i>GitHub 热力图<i data-icon="ArrowUpRight"></i></a>
+          <button data-act="review"><i data-icon="CalendarCheck"></i>本周回顾</button>
         </div>
       </section>
       <div class="shadow"></div>
       <canvas id="world" tabindex="-1" aria-label="观测站三维模型"></canvas>
-      <div class="forms" role="group" aria-label="环片形态">
-        <a href="#tasks"><i data-icon="Infinity"></i>莫比乌斯环</a>
-        <a href="#focus"><i data-icon="Aperture"></i>叶轮</a>
-        <a href="#expenses"><i data-icon="Dna"></i>双螺旋</a>
-        <a href="#notes"><i data-icon="Layers"></i>阵列</a>
-      </div>
       <div class="rotor-time">
         <button type="button" data-act="play">
           <strong class="time-left"></strong>
@@ -185,12 +170,12 @@
           <button data-act="add" data-kind="notes" data-tip="新建随记"><i data-icon="Plus"></i></button>
         </h2>
         <div id="notes"></div>
-        <a class="more" href="#notes">全部随记<i data-icon="ArrowUpRight"></i></a>
+        <a class="more" href="#notes" hidden>全部随记<i data-icon="ArrowUpRight"></i></a>
       </div>
     </section>
   </main>
   <footer>
-    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.2.1</span></div>
+    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.2.2</span></div>
     <form id="command">
       <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
       <input id="query" maxlength="4000" aria-label="输入随笔、账单或指令" placeholder="输入项目随笔、账单或指令…" autocomplete="off">

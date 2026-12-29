@@ -8,13 +8,13 @@
 
 - 地景来源：[YHMX / Field Terminal](https://github.com/Yhmx6/YHMX/tree/bf356537acc4a16eaa1f3c57a5946316db4f0755)，Copyright (c) 2026 YHMX。上游 `NOTICE.txt` 将 JavaScript、着色器和程序化几何列入 MIT。`src/vendor/yhmx/` 保留 `kinetics.js`、`natural.js` 和 `architecture/` 中实体沙盘用到的模块；仅 `strata.js` 裁掉未用的全景入口。`public/licenses/YHMX-MIT.txt` 随 Vite 复制到 `dist/licenses/`。
 - `src/engine/field.js` 在本应用的 Three.js 场景中组合五层剖面、站点机构和机位锚点。使用 `observatory`、`coast`、`array` 的实时动画，分别保留列车与升降机、桥上列车与水面反射、跟踪天线与驱动。YHMX 的三站是虚构地景，并非《终末地》游戏资产。未采用预渲染图、海报、音频、字体或上游站点 UI。
-- Rhine 的日常页、`web/rhine-tokens.css`、`web/rhine-motif.js` 用于研究横向环带、信号色、固定环片身份和抽出动作；YHMX 的 `src/base.css` 和美术库色板用于对照三站配色。`src/engine/ribbon.js` 为独立的 Three.js 实现，不包含 Rhine 源码或贴图。144 片可组成任务环带、专注叶轮、48 组双螺旋和横档，或 6 列、24 排档案。超过 144 条时直接点模型会抽取代表记录，列表和卡片翻页仍能访问全部结果。
+- Rhine 的日常页、`web/rhine-tokens.css`、`web/rhine-motif.js` 用于研究横向环带、信号色、固定环片身份和抽出动作；YHMX 的 `src/base.css` 和美术库色板用于对照三站配色。`src/engine/ribbon.js` 为独立的 Three.js 实现，不包含 Rhine 源码或贴图。240 片可组成任务环带、专注叶轮、80 组双螺旋和横档，或 6 列、40 排档案。超过 240 条时直接点模型会抽取代表记录，列表和卡片翻页仍能访问全部结果。
 
 ## 视觉与动效分工
 
 整体风格以 Rhine 为准。对照 `web/rhine-tokens.css`、`web/rhine-daily.css` 的中性纸面、无衬线标题、等宽数据和反色联动，中央留给金属模型。导航分色沿用终端现有方案。
 
-[Funkierry / the-masses-travels 7ea40ae](https://github.com/Funkierry/the-masses-travels/tree/7ea40aea1ff28f84c20d58eae5f30497b093517d) 只参考局部元素与 UI 动效：裁切角、刻度、半调、分层划入、构造线和长按测绘。不采用钴蓝主色、建筑长卷、印章和海报式排版。`F.` 使用自身 144 个逻辑片位，不是列表序号。未移植上游代码；按上游 `THIRD_PARTY_NOTICES.txt`，不打包或请求 `public/assets/game/` 的游戏贴图和音频。
+[Funkierry / the-masses-travels 7ea40ae](https://github.com/Funkierry/the-masses-travels/tree/7ea40aea1ff28f84c20d58eae5f30497b093517d) 只参考局部元素与 UI 动效：裁切角、刻度、半调、分层划入、构造线和长按测绘。不采用钴蓝主色、建筑长卷、印章和海报式排版。`F.` 使用自身 240 个逻辑片位，不是列表序号。未移植上游代码；按上游 `THIRD_PARTY_NOTICES.txt`，不打包或请求 `public/assets/game/` 的游戏贴图和音频。
 
 ## 源码与交互对照
 
