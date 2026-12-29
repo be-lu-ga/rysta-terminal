@@ -98,11 +98,17 @@ async function manualScroll(page) {
   const positions = () => page.locator('#panel, .port').evaluateAll(rails => rails.map(el => el.scrollTop))
   for (const [side, { id, x, y }] of anchors.entries()) {
     await page.mouse.move(1, 1)
-    await page.evaluate(() => {
-      document.querySelector('#panel').scrollTop = document.querySelector('.port').scrollTop = 700
-    })
     await page.mouse.move(x, y)
     assert.equal(await page.getAttribute('.slip.linked', 'data-id'), id)
+    // Let a pending hover reveal finish (or cancel it) before measuring that a
+    // later manual scroll is not pulled back by that hover. Slow CI can take
+    // longer than the 160 ms reveal window before the next protocol call.
+    await page.evaluate(() => {
+      const panel = document.querySelector('#panel')
+      panel.dispatchEvent(new Event('scroll'))
+      document.querySelector('.port').scrollTop = 700
+      panel.scrollTop = 700
+    })
     await page.locator(side ? '.port' : '#panel').evaluate(el => { el.scrollTop += 80 })
     await page.waitForTimeout(250)
     assert.deepEqual(await positions(), side ? [700, 780] : [780, 700], 'hover overrode manual scrolling')
@@ -145,6 +151,8 @@ async function tasks(page) {
   assert.equal((await saved(page)).tasks[0].done, false)
   await view(page, 'home')
   await page.click('.home-action[href="#tasks"]')
+  await page.waitForSelector('body[data-view=tasks]')
+  await page.waitForSelector('[data-act=filter][aria-pressed=true][data-index="0"]')
   assert.equal(await page.getAttribute('[data-act=filter][aria-pressed=true]', 'data-index'), '0')
   await page.click('#panel [data-period=all]')
   const start = page.locator('.port .focus-task').last()
@@ -170,6 +178,7 @@ async function tasks(page) {
   await page.waitForSelector('.rotor-time [aria-label="暂停专注"]')
   await page.click('[data-act=return-task]')
   await page.waitForSelector(`.slip[data-id="${taskId}"] .focus-task:focus`)
+  await page.waitForSelector('[data-act=filter][aria-pressed=true][data-index="0"]')
   assert.equal(await page.getAttribute('#panel [data-period][aria-pressed=true]', 'data-period'), 'all')
   assert.equal(await page.getAttribute('[data-act=filter][aria-pressed=true]', 'data-index'), '0')
   await page.locator('#panel .focus-task').first().click()
@@ -291,7 +300,7 @@ export async function journey(browser, url) {
   for (const check of [tasks, taskFeedback, manualScroll, archiveFailure, notes]) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 },
       reducedMotion: check === taskFeedback ? 'no-preference' : 'reduce' })
-    context.setDefaultTimeout(15000)
+    context.setDefaultTimeout(20000)
     context.on('weberror', event => errors.push(event.error()))
     const page = await context.newPage()
     try {

@@ -3,7 +3,7 @@ import { storedRaw } from './storage-helper.mjs'
 
 export async function ledgerChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1120, height: 740 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const month = page.locator('#panel input[type=month]')

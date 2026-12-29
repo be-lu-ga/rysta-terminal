@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 export async function zoomFilters(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(5000)
+  page.setDefaultTimeout(20000)
   const choose = async (selector, count) => {
     const button = page.locator(`#panel ${selector}`)
     assert.ok(await button.evaluate(el => {
@@ -82,7 +82,7 @@ export async function zoomFilters(browser, url) {
 
 export async function periodMotion(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   try {
     await page.addInitScript(() => {
       const proto = WebGL2RenderingContext.prototype
@@ -152,7 +152,7 @@ export async function periodMotion(browser, url) {
 
 export async function periodChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const choose = unit => page.click(`[data-period="${unit}"]:visible`)

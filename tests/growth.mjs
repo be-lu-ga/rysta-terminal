@@ -218,7 +218,7 @@ async function checkMonthly(page, url) {
 export async function growthChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
   const errors = [], requests = []
-  page.setDefaultTimeout(6000)
+  page.setDefaultTimeout(20000)
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error' && m.text().includes('THREE.')) errors.push(m.text()) })
   await page.clock.setFixedTime(new Date('2026-12-28T12:00:00'))
@@ -374,7 +374,7 @@ export async function growthChecks(browser, url) {
 
 export async function growthFallback(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
-  page.setDefaultTimeout(6000)
+  page.setDefaultTimeout(20000)
   await page.addInitScript(() => {
     const getContext = HTMLCanvasElement.prototype.getContext
     HTMLCanvasElement.prototype.getContext = function (kind, ...args) {

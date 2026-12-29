@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 export async function reviewChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   try {

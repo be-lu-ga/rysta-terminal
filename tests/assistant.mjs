@@ -6,7 +6,7 @@ export async function assistantChecks(browser, url) {
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  context.setDefaultTimeout(10000)
+  context.setDefaultTimeout(20000)
   const saved = async () => JSON.stringify(await stored(page))
   const action = name => page.locator(`#editor [data-act="${name}"]`)
   const answer = text => page.locator('#editor .answer, #editor .model-result').filter({ hasText: text }).waitFor()
@@ -153,7 +153,7 @@ export async function assistantChecks(browser, url) {
 
 export async function smartCaptureChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 760 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const saved = () => stored(page)

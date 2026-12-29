@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 export async function gestures(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(20000)
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
   try {

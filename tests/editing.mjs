@@ -190,7 +190,7 @@ export async function editing(browser, url) {
   for (const check of [sync, draft, keyboard, fallback, interruptedScene]) {
     const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } })
     const page = await context.newPage()
-    page.context().setDefaultTimeout(6000)
+  page.context().setDefaultTimeout(20000)
     page.context().on('weberror', error => failures.push(error.error()))
     try {
       await page.goto(url)

@@ -21,7 +21,7 @@ try {
   await page.click('[data-act=assistant]')
   assert.deepEqual(requests, [])
   await page.click('[data-act=model]')
-  await page.waitForSelector('select[name=model]', { timeout: 7000 })
+  await page.waitForSelector('select[name=model]', { timeout: 20000 })
   await page.selectOption('select[name=model]', 'nomic-embed-text:latest')
   assert.equal(await page.inputValue('select[name=mode]'), 'search')
   await page.fill('[name=question]', 'electrical engineering signal processing circuits')

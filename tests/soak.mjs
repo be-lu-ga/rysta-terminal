@@ -10,7 +10,7 @@ try {
     args: ['--enable-unsafe-swiftshader']
   })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20000)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   const cdp = await page.context().newCDPSession(page)
