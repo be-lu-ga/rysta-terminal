@@ -334,10 +334,23 @@ async function inspectModel(page, name) {
       })
     }, { bytes: png.toString('base64'), box })
     assert.ok(sides.every(n => n > 50), `no model in the old gutters: ${sides}`)
+    await page.evaluate(() => {
+      window.__closingFrames = []
+      const world = document.querySelector('#world')
+      const sample = () => {
+        window.__closingFrames.push({ card: world.dataset.card, width: world.getBoundingClientRect().width })
+        if (world.dataset.card !== 'closed') requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    })
     await page.keyboard.press('Escape')
     await page.waitForSelector('#world[data-card=moving]')
-    assert.equal((await wings(page)).width, page.viewportSize().width, 'canvas collapsed before the sheet returned')
     await page.waitForSelector('#world[data-card=closed]')
+    const closingFrames = await page.evaluate(() => window.__closingFrames)
+    const movingFrames = closingFrames.filter(frame => frame.card === 'moving')
+    assert.ok(movingFrames.length > 0, 'closing skipped the moving state')
+    assert.ok(movingFrames.every(frame => frame.width === page.viewportSize().width),
+      `canvas collapsed before the sheet returned: ${JSON.stringify(movingFrames)}`)
     assert.deepEqual(await page.locator('#world').boundingBox(), box)
     await page.waitForSelector('#leaders g')
   }
