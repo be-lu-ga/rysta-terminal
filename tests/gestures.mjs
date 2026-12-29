@@ -21,7 +21,15 @@ export async function gestures(browser, url) {
     const box = await page.locator('#world').boundingBox()
     const x = box.x + box.width / 2, y = box.y + box.height / 2
     const card = page.locator('#cassette')
+    const settle = async () => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        await page.evaluate(() => { window.framesDrawn = 0 })
+        await page.waitForTimeout(150)
+        if (!(await page.evaluate(() => window.framesDrawn))) return
+      }
+    }
     const idle = async state => {
+      await settle()
       await page.evaluate(() => { window.framesDrawn = 0 })
       await page.waitForTimeout(1050)
       const count = await page.evaluate(() => window.framesDrawn)
@@ -95,6 +103,7 @@ export async function gestures(browser, url) {
     await page.waitForSelector(closed)
     await page.tap('nav a[href="#focus"]')
     await page.waitForSelector('#world[data-form=turbine][data-fold=done]')
+    await settle()
     await page.evaluate(() => {
       window.progressChanges = 0
       const observer = new MutationObserver(records => { window.progressChanges += records.length })

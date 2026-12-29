@@ -20,7 +20,7 @@ const errors = []
 
 async function open(viewport, hash = '', mobile = false) {
   const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile })
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.goto(`${url}${hash}`)

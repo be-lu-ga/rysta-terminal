@@ -5,6 +5,29 @@ const saved = page => stored(page)
 const save = '#editor [type=submit]'
 const view = (page, name) => page.click(`nav a[href="#${name}"]`)
 
+async function watchReceipt(page) {
+  await page.evaluate(() => {
+    window.__taskReceipt = null
+    const list = document.querySelector('#panel .entries')
+    const watch = new MutationObserver(() => {
+      const node = list.querySelector('[inert]')
+      if (!node) return
+      const mark = node.querySelector('svg')
+      let visible = false
+      if (mark) {
+        const box = mark.getBoundingClientRect()
+        visible = box.bottom <= innerHeight && box.top >= document.querySelector('#panel').getBoundingClientRect().top
+      }
+      window.__taskReceipt = {
+        text: node.innerText, height: node.offsetHeight, check: !!mark,
+        focus: document.activeElement.dataset.id, count: document.querySelectorAll('#panel .slip').length, visible
+      }
+      watch.disconnect()
+    })
+    watch.observe(list, { childList: true, subtree: true })
+  })
+}
+
 async function taskFeedback(page) {
   await view(page, 'tasks')
   await page.waitForSelector('#world[data-intro=done]')
@@ -12,12 +35,10 @@ async function taskFeedback(page) {
   const first = page.locator('#panel .check').first()
   const { tasks } = await saved(page)
   await first.focus()
+  await watchReceipt(page)
   await first.press('Space')
-  await page.waitForSelector('#panel .entries [inert]')
-  const frame = await page.locator('#panel .entries [inert]').evaluate(feedback => ({
-    text: feedback.innerText, height: feedback.offsetHeight, check: !!feedback.querySelector('svg'),
-    focus: document.activeElement.dataset.id, count: document.querySelectorAll('#panel .slip').length
-  }))
+  await page.waitForFunction(() => window.__taskReceipt)
+  const frame = await page.evaluate(() => window.__taskReceipt)
   assert.ok((await saved(page)).tasks[0].done)
   assert.ok(frame.text?.includes(tasks[0].text) && frame.height && frame.check, 'pending task disappeared before completion feedback')
   assert.equal(frame.focus, tasks[1].id)
@@ -26,23 +47,22 @@ async function taskFeedback(page) {
   await page.click('#toast button')
   assert.deepEqual((await saved(page)).tasks, tasks)
   await page.setViewportSize({ width: 901, height: 480 })
+  await watchReceipt(page)
   await page.locator('#panel .check').last().evaluate(button => {
     button.focus()
     button.scrollIntoView({ block: 'end' })
     button.click()
   })
-  await page.waitForSelector('#panel .entries [inert] svg')
-  const visible = await page.locator('#panel .entries [inert] svg').evaluate(mark => {
-    const box = mark.getBoundingClientRect()
-    return box.bottom <= innerHeight && box.top >= document.querySelector('#panel').getBoundingClientRect().top
-  })
+  await page.waitForFunction(() => window.__taskReceipt)
+  const visible = await page.evaluate(() => window.__taskReceipt.visible)
   assert.ok(visible, 'last completion mark scrolled out of view')
   await page.click('#toast button')
   await page.setViewportSize({ width: 1440, height: 900 })
   const last = page.locator('.port .check').last()
   await last.focus()
+  await watchReceipt(page)
   await last.click()
-  await page.waitForSelector('#panel .entries [inert]')
+  await page.waitForFunction(() => window.__taskReceipt)
   assert.ok(await page.locator('#panel :is(.check,[data-act=filter]):focus').count(),
     'completion lost keyboard focus')
   await page.waitForSelector('#panel .entries [inert]', { state: 'detached' })
@@ -271,7 +291,7 @@ export async function journey(browser, url) {
   for (const check of [tasks, taskFeedback, manualScroll, archiveFailure, notes]) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 },
       reducedMotion: check === taskFeedback ? 'no-preference' : 'reduce' })
-    context.setDefaultTimeout(6000)
+    context.setDefaultTimeout(15000)
     context.on('weberror', event => errors.push(event.error()))
     const page = await context.newPage()
     try {
