@@ -109,7 +109,7 @@ async function checkPeriodDock(page) {
           beside: face?.width && sheet.width > 60 && sheet.height > 30 && gap > 0 && gap < 130 &&
             Math.abs(sheet.y + sheet.height / 2 - source.y - source.height / 2) < 60,
           live: el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) })
-        window.periodFrame = requestAnimationFrame(sample)
+        window.periodFrame = setInterval(sample, 16)
       }
       sample()
     })
@@ -119,7 +119,7 @@ async function checkPeriodDock(page) {
     await page.evaluate(() => Promise.all(document.querySelector('.panel-controls').getAnimations({ subtree: true })
       .map(a => a.finished)))
     const path = await page.evaluate(() => {
-      cancelAnimationFrame(window.periodFrame)
+      clearInterval(window.periodFrame)
       return window.periodPath
     })
     const end = await modes.boundingBox()
