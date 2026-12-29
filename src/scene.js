@@ -181,7 +181,9 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   }
   window.addEventListener('resize', clearTransfer)
   let docking = []
+  let controlSync = null
   function stopDocking() {
+    controlSync = null
     for (const motion of docking) motion.cancel()
     docking = []
   }
@@ -196,7 +198,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       panel.style.setProperty('--controls-height', `${bar.offsetHeight}px`)
       staggerRails()
     }
-    return () => {
+    return (face = 0) => {
       if (!parts.length) return
       const after = parts.map(el => el.getBoundingClientRect())
       const top = wide ? after : before, side = wide ? before : after
@@ -206,13 +208,14 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       const openingReading = wide && reading && !reversing
       const timing = {
         duration: reversing ? 360 : openingReading ? 500 : !wide && reading ? 480 : 600,
-        delay: openingReading ? 350 : 0,
+        delay: 0,
         fill: 'backwards',
         easing: 'cubic-bezier(.35,0,.28,1)'
       }
       // Keep the scrollport in place while the live controls travel outside its clip.
       const height = `${bar.getBoundingClientRect().height}px`
-      docking.push(bar.animate({ height: [height, height] }, timing))
+      const motions = []
+      motions.push(bar.animate({ height: [height, height] }, timing))
       const frame = ({ x, y, width, height }) => ({
         position: 'fixed', left: '0px', top: '0px', width: `${width}px`, height: `${height}px`,
         transform: `translate(${x}px, ${y}px)`
@@ -225,8 +228,21 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
           ...frame(top[i]), offset: wide ? .68 : .32,
           transform: `translate(${top[i].x + offset}px, ${top[i].y + side[i].y - side[0].y + 6}px)`
         })
-        docking.push(el.animate(frames, timing))
+        motions.push(el.animate(frames, timing))
       })
+      docking.push(...motions)
+      if (!openingReading) return
+      // Pickup is advanced by the render clock; follow its face instead of wall time.
+      for (const motion of motions) motion.pause()
+      const sync = face => {
+        for (const motion of motions) {
+          if (face >= 1) motion.finish()
+          else motion.currentTime = face * timing.duration
+        }
+        if (face >= 1) controlSync = null
+      }
+      controlSync = sync
+      sync(face)
     }
   }
   function render(now) {
@@ -316,7 +332,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       if (canvas.dataset.fold !== fold) canvas.dataset.fold = fold
       if (canvas.dataset.card !== card) canvas.dataset.card = card
       if (card !== 'moving' || !reading.print) readyToRead(card)
-      moveControls?.()
+      if (moveControls) moveControls(reading.face)
+      controlSync?.(reading.face)
       const scale = lens.scale.toFixed(2)
       if (canvas.dataset.zoom !== scale) {
         canvas.dataset.zoom = scale
