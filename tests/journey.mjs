@@ -139,9 +139,14 @@ async function tasks(page) {
   await page.clock.setFixedTime(new Date(timer.until - 65000))
   await page.click('.rotor-time button')
   await page.waitForSelector('.rotor-time [aria-label="继续专注"]')
-  assert.equal((await saved(page)).timer.remaining, 65000)
+  const paused = (await saved(page)).timer
+  assert.equal(paused.remaining, 65000)
+  assert.equal(paused.until, 0)
   await page.reload()
-  await page.click('.rotor-time button')
+  await page.waitForSelector('.rotor-time [aria-label="继续专注"]')
+  assert.equal(await page.textContent('.rotor-time .time-left'), '01:05')
+  assert.deepEqual((await saved(page)).timer, paused)
+  await page.click('.rotor-time [aria-label="继续专注"]')
   await page.waitForSelector('.rotor-time [aria-label="暂停专注"]')
   await page.click('[data-act=return-task]')
   await page.waitForSelector(`.slip[data-id="${taskId}"] .focus-task:focus`)
@@ -177,6 +182,7 @@ async function tasks(page) {
 
 async function archiveFailure(page) {
   await page.click('#timer [data-act=play]')
+  await page.waitForSelector('#timer [data-act=play]:has-text("暂停专注")')
   const before = await saved(page)
   await page.evaluate(() => {
     const write = IDBObjectStore.prototype.put
@@ -185,6 +191,7 @@ async function archiveFailure(page) {
   })
   await page.clock.setFixedTime(new Date(before.timer.until + 1))
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.waitForSelector('body[data-retry]')
   assert.deepEqual(await saved(page), before)
   assert.match(await page.innerText('#timer [data-act=play]'), /重试归档/, 'no persistent retry on the workspace')
   await view(page, 'focus')
@@ -250,6 +257,7 @@ async function notes(page) {
   await page.locator('.slip[data-id=n-0] .note-row').click()
   await page.fill('textarea', '不再匹配')
   await page.click(save)
+  await page.waitForSelector('#editor', { state: 'hidden' })
   assert.equal(await search.inputValue(), '串口')
   assert.equal(await count(), 144)
   await page.click('#toast button')

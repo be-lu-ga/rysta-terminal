@@ -157,7 +157,7 @@ header {
 .brand img { width: 39px; height: auto; }
 .brand-copy { display: grid; gap: 4px; }
 .brand-copy b { font-size: 23px; white-space: nowrap; }
-.brand-copy b span { margin-left: 5px; font-weight: 600; font-size: 15px; }
+.brand-copy b span { font-weight: 600; font-size: 15px; }
 .brand-copy small, .station-id, .signature {
   font-family: var(--mono);
 }
@@ -1546,6 +1546,7 @@ dialog .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); 
   :root { --header: 63px; --gutter: 5%; }
   body { display: block; min-height: 100dvh; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   html { scroll-padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+  dialog input:not([type=checkbox]), dialog textarea, dialog select, .search input { font-size: 16px; }
   .check, .task-row .focus-task, .paper-card button[data-tip],
   .lens-controls button[data-tip], h2 button[data-tip], .timer-actions button[data-tip] { width: 44px; height: 44px; }
   .check { margin-left: -10px; }

@@ -30,6 +30,8 @@ async function open(viewport, hash = '', mobile = false) {
 
 async function home(page, name, cold = true) {
   await page.waitForSelector('.home-dashboard')
+  assert.equal(await page.title(), 'Rysta 的数字终端')
+  assert.equal(await page.textContent('.brand-copy b'), await page.title())
   await page.waitForFunction(() => document.querySelector('#world').dataset.ready === undefined)
   if (cold) {
     const sceneLoads = await page.evaluate(() => performance.getEntriesByType('resource')

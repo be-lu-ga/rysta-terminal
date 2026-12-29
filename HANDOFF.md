@@ -1,4 +1,28 @@
-# Rysta的数字终端 V0.2 · Project Observatory 交接
+# Rysta 的数字终端 V0.2 · Project Observatory 交接
+
+## 2026-12-29 v0.2.1 稳定性候选版（本地已验收，未发布）
+
+### 1. 当前总目标与验收标准
+用户要求「开始 v0.2.1」：统一品牌、保护存档、接入自动发布、改善手机输入和待机性能、稳定随记回归；本机验收以构建、生产界面测试、冲突与恢复测试及压力采样通过为准，真机及线上另验。
+
+### 2. 已完成改动清单
+- 用户已确认品牌首字母是 R。英文依次为 R、y、s、t、a，接一个空格和「的数字终端」。`index.html`、`src/models.js`、`src/ui.js`、`README.md`、`HANDOFF.md`、`docs/DEPLOY.md`、`docs/EXPERIENCE.md`、`docs/FUSION.md`、`docs/OBSERVATORY.md`、`docs/Rysta网站部署_成果总结_20261229.md`、`tests/github.test.js` 统一名称和相关示例。`src/main.js` 的 `backup` 沿用 `Rysta-YYYY-MM-DD.json`，包名 `rysta-digital-terminal`，版本 0.2.1。
+- `src/storage.js` 的 `writeIndexed/loadSnapshot/writeLocal` 在同一读写事务比对版本并提交，兼容存储用原文比较和可用的 Web Locks，处理初始化、迁移失败、只读及重试。`src/main.js` 的 `load/syncStorage/change/tick` 接入保护、冲突刷新及待机停写。`index.html` 和 `src/style.css` 调整软键盘视口与移动输入字号。
+- `tests/storage.mjs`、`tests/journey.mjs`、`tests/gestures.mjs`、`tests/assistant.mjs`、`tests/browser.mjs` 检查并发、恢复、计时、随记、触摸、名称及导出。新增 `tests/preview.mjs`、`tests/soak.mjs` 和 `.github/workflows/release.yml`，脚本 `npm run verify`、`npm run test:soak`，部署步骤见 `docs/DEPLOY.md` 第 6 节。
+
+### 3. 已运行验证与真实结果
+- 改前复现其他窗口先保存的记录被覆盖、降级连续保存报「存档已更新，请核对后重试。」、`mobile editor text is smaller than 16px`、`idle timer rewrote 12 attributes`；迁移中断一度错入「只读模式」。最终 `npm run verify` 退出 0，73 项单测、1690 模块构建、工作台和 13 组浏览器检查通过，`git diff --check` 仅换行告警。独立 `storageChecks`、`journey` 各连续通过 3 次，后增的迁移中断、导出原文内容比对及重试也通过。`npm ci --dry-run --ignore-scripts --no-audit --no-fund --offline` 通过。
+- `npm run test:soak` 136 秒 144 次切换，任务首尾 33.3 FPS，回收后堆 6.09/6.46/6.50/6.61 MiB，无活动画布上下文丢失。1440/390/320 三档品牌、设置、窄屏保存命中通过，截图 `.work/v021-*-home.png` 和 `.work/v021-*-editor.png`。Wrangler 4.171.1 本地 Functions 编译成功，工作流 YAML 解析通过，版本判断放行 v0.2.1、拒绝 v0.2.0 和 v0.2.1-preview。
+- 2026-12-29 续查：4317 仅监听 `127.0.0.1`，演示页 HTTP 200，版本 `V.0.2.1`。独立 Edge 触屏模拟在 320×280、390×350、844×185、667×170 的缩小视口下编辑百行随记，使用 34/21 px 底部安全区；保存按钮可滚动到安全区上方并点按，正文按现有首尾去空白规则回读一致，编辑时聚焦正文，保存后返回原记录，无横向溢出、页面异常或本地存储写入。未检测到可测试的实体手机；模拟不替代真实软键盘及读屏。
+- 同日通过 `gh api` 只读核对：远端 `master` 为 `3d3dc37`，仅有 `v0.2.0` 标签。Actions 已启用，远端工作流、环境、标签规则集均为 0；`production` 尚不存在，环境密钥查询 HTTP 404，仓库级也未发现第 6 节的两个 Cloudflare 密钥名。未验证令牌有效性、远端作业、真实显存峰值或线上 v0.2.1；未提交、未打标签、未推送、未部署。
+
+### 4. 未完成事项与下一步第一条指令
+1. `git status --short --branch --untracked-files=all`。起点 `master` / `3d3dc37`，本次修改均在工作树。开发服务 `http://127.0.0.1:4317/?demo=1`，临时生产预览已关。
+2. 先确认用户已有的 v0.2.1 测试站点，或单独征得预览部署授权，再按 `docs/DEPLOY.md` 第 3.4 节进行实体 Android/iOS 软键盘、安全区、读屏检查。按第 6 节确认发布审核人、标签限制及 `production` 环境配置；变更远端前须获授权，两项密钥由用户在 GitHub 填写，不索要原文。
+3. 获明确授权后才进行 Git 提交、标签推送与实际发布，发布后再按文档冒烟。不重复已经通过的实现。
+
+### 5. 关键约束与已排雷结论
+不要改线上项目标识、域名、GitHub 地址、旧存储键或 `PIRTEN/1` 备份格式。保持演示隔离，不用个人存档做测试，禁止未经同意开放局域网；保留 `AGENTS.md` 和只读参考目录。以下为历史。
 
 ## 2026-12-29 成长档案 ⑤ 年度成长洞察（功能验收通过，全站回归已通过）
 
@@ -214,7 +238,7 @@
 
 ### 1. 当前总目标与验收标准
 
-将站点定名为「Rysta的数字终端」，完成方向 ② 三维数据可视化、③ 个人成长档案、④ 视觉与动效精修和 `@be-lu-ga` 的 GitHub 热力图；保留四卡首页与旧存档，模型、列表、预算和月报口径一致，桌面与手机模拟、异常输入、断网与无 WebGL 回退均可用。
+将站点定名为「Rysta 的数字终端」，完成方向 ② 三维数据可视化、③ 个人成长档案、④ 视觉与动效精修和 `@be-lu-ga` 的 GitHub 热力图；保留四卡首页与旧存档，模型、列表、预算和月报口径一致，桌面与手机模拟、异常输入、断网与无 WebGL 回退均可用。
 
 ### 2. 已完成改动清单
 

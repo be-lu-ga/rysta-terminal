@@ -544,5 +544,5 @@ export function settingsForm(data, demo) {
     </div>
     ${samples ? '<button data-act="samples" class="clear-samples">清除示例任务和随记</button>' : ''}
     <div><a class="more" href="?demo=1">${icon('LayoutGrid')}查看演示数据${icon('ArrowRight')}</a></div>
-    <p class="hint">Rysta的数字终端 · 此浏览器本地存储 · 备份为明文 JSON</p>`
+    <p class="hint">Rysta 的数字终端 · 此浏览器本地存储 · 备份为明文 JSON</p>`
 }

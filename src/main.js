@@ -98,18 +98,14 @@ async function load() {
     return
   }
   try {
-    const snapshot = await loadSnapshot()
+    const snapshot = await loadSnapshot(() => fresh(date, reduce))
     storageBackend = snapshot.backend
     revision = snapshot.revision
-    data = snapshot.data || fresh(date, reduce)
-    if (!snapshot.data) {
-      const saved = await saveSnapshot(data, storageBackend, revision)
-      revision = saved.revision
-      raw = saved.raw
-    } else raw = snapshot.raw
+    if (snapshot.invalid) throw Error('无效的终端数据。')
+    data = snapshot.data
+    raw = snapshot.raw
     locked = false
     $('#storage').textContent = storageLabel()
-    if (snapshot.warning) $('#storage').textContent = `${storageLabel()} · 降级`
   } catch {
     locked = true
     $('#storage').textContent = '只读模式'
@@ -127,7 +123,8 @@ async function syncStorage() {
   } catch {
     return false
   }
-  if (!snapshot || snapshot.revision === revision) return false
+  if (!snapshot || snapshot.revision === revision ||
+      (storageBackend === 'indexeddb' && snapshot.revision < revision)) return false
   data = snapshot.data
   raw = snapshot.raw
   revision = snapshot.revision
@@ -172,6 +169,7 @@ function change(mutate, restore = false) {
       render()
       return true
     } catch (error) {
+      if (error.name === 'StorageConflictError') await syncStorage()
       alertUser(error.name === 'QuotaExceededError' ? '本地空间已满，未保存。' : error.message)
       return false
     }
@@ -751,14 +749,20 @@ function tick() {
   const now = new Date()
   const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`
   if ($('#clock').textContent !== time) $('#clock').textContent = $('#home-clock').textContent = time
-  $('#seconds').textContent = pad(now.getSeconds())
-  $('#date').textContent = `${day(now).replaceAll('-', '.')}  /  星期${'日一二三四五六'[now.getDay()]}`
-  if (date !== day(now)) {
-    date = day(now)
+  const seconds = pad(now.getSeconds())
+  if ($('#seconds').textContent !== seconds) $('#seconds').textContent = seconds
+  const today = day(now)
+  if (date !== today || !$('#date').textContent) {
+    $('#date').textContent = `${today.replaceAll('-', '.')}  /  星期${'日一二三四五六'[now.getDay()]}`
+  }
+  if (date !== today) {
+    date = today
     render()
   }
-  void finishDue(+now)
-  paintTimer()
+  if (data.timer.until) {
+    void finishDue(+now)
+    paintTimer(+now)
+  }
 }
 async function finishDue(now, retry = false) {
   if (!data.timer.until || now < data.timer.until) return false

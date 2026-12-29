@@ -1,4 +1,4 @@
-# Rysta的数字终端 · Project Observatory / V0.2
+# Rysta 的数字终端 · Project Observatory / V0.2
 
 首页负责内容导航与每日工作台，默认不创建三维场景；任务、专注、账本和随记进入后才按需加载独立环片。成长档案有独立的年度视图。改名保留旧存档和无 WebGL 表单。
 

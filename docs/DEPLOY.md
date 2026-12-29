@@ -1,4 +1,4 @@
-# Rysta的数字终端部署文档
+# Rysta 的数字终端部署文档
 
 ## 1. 仓库位置
 
@@ -43,15 +43,16 @@ npm ci
 git status --short --branch --untracked-files=all
 ```
 
-### 3.2 运行单元测试和构建
+### 3.2 一键验证（推荐）
 
 ```powershell
-npm test
-npm run build
-git diff --check
+npm run verify
+npx --yes wrangler@4.171.1 pages functions build --outfile .work/calendar.js
 ```
 
-### 3.3 运行生产浏览器回归
+第一条命令依次运行单测、构建、生产预览浏览器回归及 `git diff --check`。请先释放 4318 端口；无论回归通过还是失败，预览都会自动关闭。第二条命令只编译 Pages Functions，不上传。任一命令失败时停止发布。
+
+### 3.3 单独复跑浏览器回归（可选）
 
 终端 A 启动生产预览：
 
@@ -69,11 +70,11 @@ npm run test:ui
 Remove-Item Env:BASE_URL
 ```
 
-全部检查通过后关闭预览进程。
+第 3.4 节手动检查完成后再关闭预览进程。
 
 ### 3.4 人工冒烟
 
-至少检查以下入口：
+运行 `npm run preview` 后，至少检查以下入口：
 
 ```text
 http://127.0.0.1:4318/
@@ -86,6 +87,8 @@ http://127.0.0.1:4318/?demo=1&growth-demo=1#growth
 ```
 
 检查桌面、390px 手机宽度和 320px 窄屏；演示页面的修改不得写入个人存档。
+
+实体手机在已授权的测试站点验收，不要为此开放本机服务。Android 和 iOS 分别打开演示随记，编辑长文、唤起和收起软键盘，确认可滚动到保存按钮，操作不被底部安全区遮挡。测试横竖屏、双指缩放、减少动态及读屏焦点。用独立测试配置的普通页面检查双窗口冲突、计时跨后台和备份恢复；不要用个人存档做覆盖测试。
 
 ## 4. 生成发布产物
 
@@ -148,18 +151,23 @@ npx --yes wrangler@4.171.1 pages deploy dist --project-name rysta-terminal --bra
 - 上游请求失败时返回空 JSON 和对应错误状态
 - 不向浏览器暴露 GitHub token
 
-## 6. 提交版本
+## 6. GitHub Actions 发布
 
-确认文件清单后再提交：
+`.github/workflows/release.yml` 对 PR、`master` 推送及版本标签执行第 3.2 节。仅推送与 `package.json` 一致的版本标签才会部署。部署作业直接使用验证过的 `dist/` 和 `functions/`，不重新构建。
+
+首次发布前，在仓库的 `production` 环境设置 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN` 两个 Secret。令牌只授权目标账户的 Cloudflare Pages 编辑权限。限制该环境仅允许受保护的发布标签，并设置发布审核人。不要将凭据写入仓库或前端变量。
+
+若这两个 Secret 尚未配置，`deploy` 作业会跳过部署步骤并在日志中给出提示，验证作业仍可独立通过；此时按第 5 节手动部署。配置完成后，推送与 `package.json` 一致的版本标签即可自动部署。
+
+先审查文件、提交并合并到 `master`。确认主分支验证通过、真机检查完成且已获发布许可后，在相同提交上执行：
 
 ```powershell
-git add <本次确认过的文件>
-git commit -m "release: v0.2.0"
-git tag -a v0.2.0 -m "Rysta V0.2.0"
-git push origin master --tags
+$tag = "v$((Get-Content -Raw package.json | ConvertFrom-Json).version)"
+git tag -a $tag -m "Release $tag"
+git push origin "refs/tags/$tag"
 ```
 
-版本号按实际发布版本替换。不要使用 `git reset --hard` 或覆盖未确认的用户改动。
+在 Actions 中检查 `verify` 和 `deploy` 的结果。自动部署步骤实际执行后，不要重复执行第 5 节的手动部署命令。
 
 ## 7. 上线后检查
 

@@ -41,7 +41,7 @@ test('GitHub calendar uses a same-origin request and distinguishes unavailable d
   assert.equal(options.redirect, 'error')
   response = Response.json({}, { status: 504 })
   await assert.rejects(githubCalendar('be-lu-ga', 2025), /超时/)
-  response = new Response('<!doctype html><title>Rysta</title>')
+  response = new Response('<!doctype html><title>Rysta 的数字终端</title>')
   await assert.rejects(githubCalendar('be-lu-ga', 2025), /服务/)
   response = Response.json({ html: '' })
   await assert.rejects(githubCalendar('be-lu-ga', 2025), /数据/)

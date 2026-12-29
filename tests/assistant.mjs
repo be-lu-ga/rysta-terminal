@@ -94,11 +94,14 @@ export async function assistantChecks(browser, url) {
     await page.press('[name=question]', 'Enter')
     await answer('当前回复')
     assert.ok(await page.locator('#editor [type=submit]').evaluate(el => el === document.activeElement))
-    assert.doesNotMatch(await page.evaluate(() => window.chat.messages[0].content), /今日任务完成/)
+    const system = await page.evaluate(() => window.chat.messages[0].content)
+    assert.match(system, /「Rysta 的数字终端」/)
+    assert.doesNotMatch(system, /今日任务完成/)
     await page.keyboard.press('Escape')
     assert.equal(await saved(), original)
 
     await page.click('[data-act=settings]')
+    assert.ok((await page.innerText('#editor')).includes(await page.title()))
     assert.equal(await page.locator('[data-setting=field]').count(), 0)
     await choose('{"format":"invalid"}')
     await page.locator('#toast').filter({ hasText: '备份无效' }).waitFor()
@@ -114,7 +117,9 @@ export async function assistantChecks(browser, url) {
     assert.ok(await table.evaluate(el => el.closest('dialog').scrollWidth <= el.closest('dialog').clientWidth))
     const download = page.waitForEvent('download')
     await action('export').click()
-    const stream = await (await download).createReadStream()
+    const file = await download
+    assert.match(file.suggestedFilename(), /^Rysta-\d{4}-\d{2}-\d{2}\.json$/)
+    const stream = await file.createReadStream()
     const blocks = []
     for await (const chunk of stream) blocks.push(chunk)
     assert.equal(Buffer.concat(blocks).toString(), original)

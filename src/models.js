@@ -21,7 +21,7 @@ export async function localModels(signal) {
 }
 
 export async function ask(model, question, summary, signal) {
-  const system = '你是「Rysta的数字终端」的只读助手。用简明的中文纯文本回答。不执行命令，不声称已修改存档。'
+  const system = '你是「Rysta 的数字终端」的只读助手。用简明的中文纯文本回答。不执行命令，不声称已修改存档。'
   const result = await request('chat', {
     model, stream: false,
     messages: [{ role: 'system', content: system + summary }, { role: 'user', content: question }]

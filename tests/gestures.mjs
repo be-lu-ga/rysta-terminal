@@ -95,7 +95,17 @@ export async function gestures(browser, url) {
     await page.waitForSelector(closed)
     await page.tap('nav a[href="#focus"]')
     await page.waitForSelector('#world[data-form=turbine][data-fold=done]')
+    await page.evaluate(() => {
+      window.progressChanges = 0
+      const observer = new MutationObserver(records => { window.progressChanges += records.length })
+      observer.observe(document.querySelector('#world'), { attributeFilter: ['data-focus-progress', 'data-task-progress'] })
+      window.stopObserving = () => observer.disconnect()
+    })
     await idle('focus standby')
+    assert.equal(await page.evaluate(() => {
+      window.stopObserving()
+      return window.progressChanges
+    }), 0, 'standby rewrote the progress indicators')
     await page.tap('.rotor-time button')
     await page.waitForSelector('#world[data-phase=running]')
     await page.tap('.rotor-time button')
@@ -125,8 +135,13 @@ export async function gestures(browser, url) {
     assert.ok(await page.locator('#cassette button').evaluateAll(touchTargets))
     const selected = await record()
     await page.tap('#cassette [data-act=edit]')
+    assert.ok(await page.locator('#editor textarea').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16),
+      'mobile editor text is smaller than 16px')
+    await page.setViewportSize({ width: 320, height: 330 })
     await page.fill('#editor textarea', '长随记\n' + '纵向滚动测试\n'.repeat(60))
+    assert.ok(await page.locator('#editor').evaluate(fits), 'editor overflows the narrow viewport')
     await page.tap('#editor [type=submit]')
+    await page.setViewportSize({ width: 320, height: 640 })
     assert.ok(await page.evaluate(() => document.querySelector('#toast').getBoundingClientRect().bottom <=
       document.querySelector('nav').getBoundingClientRect().top), 'toast overlaps navigation in the safe area')
     const text = await page.locator('.paper-text').boundingBox()

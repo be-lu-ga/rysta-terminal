@@ -34,10 +34,20 @@ async function readIndexed() {
   return requestResult(db.transaction(storeName, 'readonly').objectStore(storeName).get(current))
 }
 
-async function writeIndexed(record) {
+function conflict() {
+  const error = Error('存档已更新，请核对后重试。')
+  error.name = 'StorageConflictError'
+  return error
+}
+
+async function writeIndexed(record, revision) {
   const db = await openDatabase()
   const transaction = db.transaction(storeName, 'readwrite')
-  transaction.objectStore(storeName).put(record)
+  const store = transaction.objectStore(storeName)
+  // Keep the revision check and replacement under the same IndexedDB write lock.
+  const previous = await requestResult(store.get(current))
+  if ((previous?.revision ?? 0) !== revision) throw conflict()
+  store.put(record)
   await new Promise((resolve, reject) => {
     transaction.oncomplete = resolve
     transaction.onerror = () => reject(transaction.error || Error('本地数据库写入失败。'))
@@ -49,12 +59,16 @@ function legacySnapshot() {
   const raw = localStorage.getItem(key)
   if (!raw) return null
   const data = validate(JSON.parse(raw))
-  return { data, raw: JSON.stringify(data), revision: 0, updatedAt: 0, backend: 'local' }
+  return { data, raw: JSON.stringify(data), revision: raw, backend: 'local' }
 }
 
-function pulse(revision) {
+function withLegacyLock(operation) {
+  return navigator.locks ? navigator.locks.request(key, operation) : operation()
+}
+
+function pulse() {
   try {
-    localStorage.setItem(signalKey, `${revision}:${Date.now()}`)
+    localStorage.setItem(signalKey, `${Date.now()}:${Math.random()}`)
   } catch {}
 }
 
@@ -74,27 +88,42 @@ function normalize(record) {
   }
 }
 
-export async function loadSnapshot() {
-  try {
-    const record = await readIndexed()
-    if (record) return normalize(record)
-    const legacy = legacySnapshot()
-    if (legacy) {
-      const migrated = {
-        id: current, data: legacy.data, revision: 1, updatedAt: Date.now()
-      }
-      await writeIndexed(migrated)
-      writePreferences(legacy.data.settings)
-      try { localStorage.removeItem(key) } catch {}
-      pulse(migrated.revision)
-      return normalize(migrated)
+export function loadSnapshot(create) {
+  return withLegacyLock(async () => {
+    let record
+    try {
+      record = await readIndexed()
+    } catch (error) {
+      const legacy = legacySnapshot()
+      if (legacy) return legacy
+      // A previous database must not be shadowed by an empty fallback save.
+      if (localStorage.getItem(preferenceKey) || localStorage.getItem(signalKey)) throw error
+      const data = create()
+      return { data, ...writeLocal(data, null) }
     }
-    return { data: null, raw: null, revision: 0, updatedAt: 0, backend: 'indexeddb' }
-  } catch (error) {
+    if (record) {
+      try {
+        return normalize(record)
+      } catch {
+        return { invalid: true, revision: record.revision ?? 0, backend: 'indexeddb' }
+      }
+    }
     const legacy = legacySnapshot()
-    if (legacy) return { ...legacy, warning: error }
-    return { data: null, raw: null, revision: 0, updatedAt: 0, backend: 'local', warning: error }
-  }
+    const data = legacy?.data || create()
+    let saved
+    try {
+      saved = await saveSnapshot(data, 'indexeddb', 0)
+    } catch (error) {
+      if (error.name === 'StorageConflictError') return normalize(await readIndexed())
+      return legacy || { data, ...writeLocal(data, null) }
+    }
+    if (legacy) {
+      try {
+        if (localStorage.getItem(key) === legacy.revision) localStorage.removeItem(key)
+      } catch {}
+    }
+    return { data, ...saved }
+  })
 }
 
 export async function readSnapshot(backend) {
@@ -103,24 +132,21 @@ export async function readSnapshot(backend) {
   return record ? normalize(record) : null
 }
 
+function writeLocal(data, revision) {
+  if (localStorage.getItem(key) !== revision) throw conflict()
+  const raw = JSON.stringify(data)
+  localStorage.setItem(key, raw)
+  writePreferences(data.settings)
+  pulse()
+  return { raw, revision: raw, backend: 'local' }
+}
+
 export async function saveSnapshot(data, backend, revision) {
   const checked = validate(data)
+  if (backend === 'local') return withLegacyLock(() => writeLocal(checked, revision))
   const next = { revision: revision + 1, updatedAt: Date.now() }
-  if (backend === 'local') {
-    const raw = JSON.stringify(checked)
-    localStorage.setItem(key, raw)
-    writePreferences(checked.settings)
-    pulse(next.revision)
-    return { ...next, raw, backend }
-  }
-  const previous = await readIndexed()
-  if ((previous?.revision || 0) !== revision) {
-    const error = Error('存档已更新，请核对后重试。')
-    error.name = 'StorageConflictError'
-    throw error
-  }
-  await writeIndexed({ id: current, data: checked, ...next })
+  await writeIndexed({ id: current, data: checked, ...next }, revision)
   writePreferences(checked.settings)
-  pulse(next.revision)
+  pulse()
   return { ...next, raw: JSON.stringify(checked), backend }
 }
