@@ -1,5 +1,13 @@
 # Rysta 的数字终端 V0.2 · Project Observatory 交接
 
+## v0.2.2 发布记录（2026-12-30）
+
+- 已发布版本 `v0.2.2`，发布提交 `c2b02e9`；标签最终指向 `61d59fc`（包含慢 CI 稳健性修复 `8aba940`、`e4f7659`、`fb9635c`、`c0ed59d`、`61d59fc`）。
+- GitHub Actions：`master` 运行 `52579669121` verify 通过（10m04s）；`v0.2.2` 标签运行 `52581784545` verify 通过（8m37s），deploy 作业 `162705787851` 成功（25s），自动部署站点与 Functions，部署直链 <https://4daaaac1.rysta-terminal.pages.dev>；生产别名 <https://rysta-terminal.pages.dev/> 返回 200、页面版本 0.2.2。
+- 线上复核（2026-12-30，Edge 无头）：1440×900 与 390×844 演示首页标题同品牌正确、桌面显示 V.0.2.2、移动端版本号按设计隐藏、无横向溢出；`#github` 状态为「GitHub 公开日历」；`#tasks` 三维 `#world[data-ready]`；两视口均无控制台错误与页面异常；`/api/github-calendar?user=be-lu-ga&year=2026` 返回 200 `application/json`、正文 238846 字符。
+- 慢 CI 稳健性修复已并入本标签：`src/scene.js` 的抽卡/阅读控制条同步（`controlSync`/`dockControls` 暂停并驱动 Web Animations）、`tests/browser.mjs` 的演示退出点击与长按测绘等待、`tests/periods.mjs` 的周期动画连续采样。
+- 上节所列本地改动已包含在 `v0.2.2` 中并部署；发布时工作树干净，后续改动请重新验证后发布。
+
 ## 转场连续衔接与矩阵沿列成形（最新，本地回归通过）
 
 ### 1. 当前总目标与验收标准
