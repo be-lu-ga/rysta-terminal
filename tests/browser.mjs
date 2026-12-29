@@ -297,6 +297,14 @@ async function inspectModel(page, name) {
     for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
     return pixels
   }))
+  const waitForLayerPixels = (index, minimum) => page.waitForFunction(({ index, minimum }) => {
+    const el = document.querySelectorAll('.plate')[index]
+    if (!el) return false
+    const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height)
+    let pixels = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
+    return pixels > minimum
+  }, { index, minimum }, { polling: 100, timeout: 10000 })
   const [print, empty] = await layerPixels()
   assert.ok(print > 0 && !empty, 'missing registration marks or stale lock')
   await page.click('[data-act=blueprint]')
@@ -308,14 +316,23 @@ async function inspectModel(page, name) {
   const [guides, projection] = await layerPixels()
   assert.ok(guides > print && projection > 120, 'missing construction lines or live projection')
   await page.click('[data-act=blueprint]')
+  await page.waitForFunction(() => {
+    const el = document.querySelectorAll('.plate')[1]
+    if (!el) return true
+    const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height)
+    let pixels = 0
+    for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
+    return pixels < 200
+  }, null, { polling: 100, timeout: 5000 })
   const near = await zoom()
   const rest = await wings(page)
   if (name === 'desktop') {
     await page.mouse.move(x, y)
     await page.mouse.down()
     await page.waitForTimeout(850)
+    const surveyed = await waitForLayerPixels(1, 1200).then(() => true, () => false)
     await page.mouse.up()
-    assert.ok((await layerPixels())[1] > 1200, 'missing long-press survey')
+    assert.ok(surveyed, 'missing long-press survey')
     assert.ok(await page.locator('#cassette').isHidden())
     await page.mouse.click(x, y)
   } else await page.touchscreen.tap(x, y)
