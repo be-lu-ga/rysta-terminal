@@ -6,7 +6,7 @@ import { createFold, createRibbon, FOLD_DURATION, formFor, recordAt, slotAt } fr
 import { brushedMetal } from '../src/engine/surface.js'
 import { createDrive, createSignals } from '../src/engine/motion.js'
 import { demoData } from '../src/demo.js'
-import { cardRows, cents, classifyCapture, day, finishTimer, fresh, interpret, newTimer, pending, periodRange, periodRows, reviewSummary, shiftPeriod, sum, timeLeft, todayTasks, validate } from '../src/data.js'
+import { cardRows, cents, classifyCapture, dailyActions, day, finishTimer, fresh, interpret, knowledgeLink, newTimer, pending, periodRange, periodRows, reviewSummary, shiftPeriod, studyResume, sum, timeLeft, todayTasks, validate } from '../src/data.js'
 
 const date = '2026-12-31'
 const fins = 240
@@ -297,6 +297,26 @@ test('explicit billing uses the same prices and never confirms malformed or mult
     '咖啡 1e3元', '奶茶 18块567', '中餐 12,34元', '早餐 －１８元', '早餐 ￥-8', '地铁 3-5元']) {
     assert.equal(interpret(`记账 ${text}`, data, date).type, undefined, text)
     assert.ok(!classifyCapture(text, date).amount, text)
+  }
+})
+
+test('daily actions filter unfinished work and include a review only when due', () => {
+  const d = fresh(date)
+  const task = (id, date, flags) => ({ id, date, text: id, important: false, done: false, ...flags })
+  d.tasks = [task('today', date), task('late', '2026-12-30'), task('old', '2026-12-20', { review: true }),
+    task('read', date, { review: true }), task('next', '2027-01-01', { review: true }),
+    task('done', date, { review: true, done: true })]
+  const before = structuredClone(validate(d))
+  const ids = rows => rows.map(r => r.id)
+  const { today, overdue, review } = dailyActions(d, date)
+  assert.deepEqual(ids(today), ['today', 'read'])
+  assert.deepEqual(ids(overdue), ['old', 'late'])
+  assert.deepEqual(ids(review), ['old', 'read'])
+  assert.deepEqual(ids(dailyActions(d, '2027-01-01').review), ['old', 'read', 'next'])
+  assert.deepEqual(d, before)
+  for (const bad of ['true', 0, null, {}]) {
+    d.tasks[0].review = bad
+    assert.throws(() => validate(d))
   }
 })
 
@@ -1426,6 +1446,95 @@ test('cards follow the ledger month, archive source, task links and search witho
   validate(d)
   d.settings.field = 1
   assert.throws(() => validate(d))
+})
+test('knowledge links preserve real article sections and discard query parameters', () => {
+  const base = 'https://rysta.pages.dev'
+  const path = '/c/pta/2026-t2-第三次机考/函数题/6-5 find_days-最少天数达标区间'
+  const source = encodeURI(`${base}${path}#题目`)
+  assert.equal(knowledgeLink(` ${base}${path}?from=search#题目 `), source)
+  assert.equal(knowledgeLink(source), source)
+  assert.equal(knowledgeLink(`${base}/knowledge/topics/interrupt-and-concurrency#key-hold`),
+    `${base}/knowledge/topics/interrupt-and-concurrency#key-hold`)
+  for (const input of [undefined, null, 123, {}, '', base, `${base}/#home`, '/concepts/dma',
+    'javascript:alert(1)', 'http://rysta.pages.dev/a', 'https://rysta.pages.dev.example.com/a',
+    'https://a@rysta.pages.dev/a', `${base}:9000/a`, `${base}/%ZZ`, `${base}/a#%ff`,
+    `${base}/a/../b`, `${base}//example.org`, `${base}/%2Fexample.org`, `${base}/%0A`,
+    `${base}/a\\b`, `${base}/${'字'.repeat(250)}`, `${base}/${'a'.repeat(2048)}`]) {
+    assert.equal(knowledgeLink(input), '', String(input))
+  }
+})
+test('linked focus keeps its original section and legacy sessions can use their task source', () => {
+  const d = fresh(date), task = d.tasks[0]
+  const source = encodeURI('https://rysta.pages.dev/c/pta/函数题/6-5 find_days#题目')
+  task.source = d.notes[0].source = source
+  d.timer = newTimer(25, task.id)
+  d.timer.until = +new Date(`${date}T12:00`)
+  assert.ok(finishTimer(d, d.timer.until))
+  assert.equal(d.sessions[0].source, source)
+  const find = (source, search) => cardRows(d, 'notes', { source, search })
+  for (const kind of ['tasks', 'notes', 'sessions']) {
+    assert.equal(find(kind, '函数题')[0].source, source)
+    assert.equal(find(kind, 'FIND_days#题目')[0].source, source)
+    assert.equal(find(kind, source)[0]?.source, source, 'pasting the copied section URL should find the record')
+  }
+  d.sessions.push({ date, minutes: 25, until: d.sessions[0].until - 3600000, taskId: task.id })
+  task.source = 'https://rysta.pages.dev/concepts/ring-buffer'
+  assert.deepEqual(find('sessions', '').map(row => row.source), [source, task.source])
+  d.tasks.shift()
+  assert.equal(find('sessions', '题目')[0].source, source)
+  assert.deepEqual(validate(JSON.parse(JSON.stringify(d))), d)
+})
+test('backup validation rejects invalid knowledge links even on archived sessions', () => {
+  for (const kind of ['tasks', 'notes', 'sessions']) {
+    const d = fresh(date)
+    d.sessions.push({ date, minutes: 25, until: 0 })
+    for (const value of [null, 1, '', 'javascript:alert(1)', 'https://example.org/page']) {
+      d[kind][0].source = value
+      assert.throws(() => validate(d))
+    }
+  }
+})
+test('study resume prefers an active task, then today, recent focus and the latest overdue date', () => {
+  const d = fresh(date)
+  assert.equal(studyResume(d, date), null)
+  const [a, b, c, done] = d.tasks
+  for (const row of d.tasks) row.source = `https://rysta.pages.dev/learn/example#${row.id}`
+  c.date = '2026-12-30'
+  assert.equal(studyResume(d, date).task.id, a.id)
+  d.sessions.push({ date: c.date, minutes: 25, until: 0, taskId: b.id })
+  assert.equal(studyResume(d, date).task.id, b.id)
+  d.timer = { ...newTimer(25, done.id), until: +new Date(`${date}T11:30`) }
+  assert.equal(studyResume(d, date).task.id, done.id)
+  d.timer.until = 0
+  d.timer.remaining -= 1000
+  assert.ok(studyResume(d, date).active)
+  assert.equal(studyResume(d, date).source, done.source)
+  d.timer = newTimer(25)
+  a.date = '2026-12-28'
+  b.date = '2027-01-01'
+  assert.equal(studyResume(d, date).task.id, c.id)
+  assert.equal(studyResume(d, date).active, false)
+})
+test('study resume matches exact sections and ignores future records without changing their order', () => {
+  const d = fresh(date)
+  const source = 'https://rysta.pages.dev/learn/example#one'
+  const other = 'https://rysta.pages.dev/learn/example#two'
+  d.notes = [{ id: 'n0', date: '2027-01-01', text: '明天', source: other }]
+  d.sessions = [{ date: '2027-01-01', minutes: 25, until: 0, source }]
+  assert.equal(studyResume(d, date), null)
+  d.notes.push({ id: 'n1', date, text: '最新', source }, { id: 'n2', date, text: '较早', source })
+  d.sessions.push({ date: '2026-12-29', minutes: 15, until: 0, source: other },
+    { date: '2026-12-30', minutes: 30, until: 0, source })
+  const before = structuredClone(d)
+  const result = studyResume(d, date)
+  assert.ok(!result.task && !result.active)
+  assert.equal(result.note.id, 'n1')
+  assert.equal(result.session.minutes, 30)
+  assert.deepEqual(d, before)
+  d.sessions[1].date = date
+  d.notes[1].date = d.notes[2].date = '2026-12-30'
+  assert.equal(studyResume(d, date).source, other)
+  assert.ok(!studyResume(d, date).note)
 })
 test('task fins match the list filters and ignore the archive search', () => {
   const d = fresh(date)

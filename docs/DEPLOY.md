@@ -155,6 +155,8 @@ npx --yes wrangler@4.171.1 pages deploy dist --project-name rysta-terminal --bra
 
 `.github/workflows/release.yml` 对 PR、`master` 推送及版本标签执行第 3.2 节。仅推送与 `package.json` 一致的版本标签才会部署。部署作业直接使用验证过的 `dist/` 和 `functions/`，不重新构建。
 
+如需云端同步，先按 [Supabase 配置说明](../supabase/README.md) 建表并开启邮箱登录。在仓库 **Settings → Secrets and variables → Actions → Variables** 添加两个仓库变量 `VITE_SUPABASE_URL`（项目地址）和 `VITE_SUPABASE_PUBLISHABLE_KEY`（公开密钥）。`verify` 构建时就会使用它们，单独配置在 `production` 环境或 Pages 运行时不会生效。两项均留空时仍可发布本机版。
+
 首次发布前，在仓库的 `production` 环境设置 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN` 两个 Secret。令牌只授权目标账户的 Cloudflare Pages 编辑权限。限制该环境仅允许受保护的发布标签，并设置发布审核人。不要将凭据写入仓库或前端变量。
 
 若这两个 Secret 尚未配置，`deploy` 作业会跳过部署步骤并在日志中给出提示，验证作业仍可独立通过；此时按第 5 节手动部署。配置完成后，推送与 `package.json` 一致的版本标签即可自动部署。
@@ -183,6 +185,7 @@ git push origin "refs/tags/$tag"
 6. 320px、390px 和桌面宽度无横向溢出。
 7. 明暗主题、减少动态和键盘焦点状态正常。
 8. `/api/github-calendar` 已配置时，GitHub 视图可以切年；未配置时显示明确的不可用状态。
+9. 在普通页面的「终端设置 → 云端同步」检查状态：已配置且未登录时应显示「未登录」，未配置时显示「未启用」。演示页不显示此入口。
 
 ## 8. 回滚
 

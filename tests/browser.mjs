@@ -2,6 +2,7 @@ import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { editing } from './editing.mjs'
 import { journey } from './journey.mjs'
+import { studyChecks } from './study.mjs'
 import { gestures } from './gestures.mjs'
 import { ledgerChecks } from './ledger.mjs'
 import { assistantChecks, smartCaptureChecks } from './assistant.mjs'
@@ -9,6 +10,7 @@ import { reviewChecks } from './review.mjs'
 import { growthChecks, growthFallback } from './growth.mjs'
 import { stored, storedRaw } from './storage-helper.mjs'
 import { storageChecks } from './storage.mjs'
+import { cloudChecks } from './cloud.mjs'
 import { periodChecks, periodMotion, zoomFilters } from './periods.mjs'
 import { metalChecks } from './metal.mjs'
 
@@ -499,7 +501,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
-  for (const check of [metalChecks, periodChecks, periodMotion, zoomFilters, editing, journey, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks]) {
+  for (const check of [metalChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
     await check(browser, url)
     console.log(`${check.name} passed`)
   }

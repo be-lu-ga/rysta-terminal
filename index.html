@@ -67,6 +67,11 @@
           <button data-act="add" data-kind="tasks" data-tip="添加任务"><i data-icon="Plus"></i></button>
         </h2>
         <div class="progress"><div></div></div>
+        <div id="action-tabs" role="group" aria-label="今日行动清单" hidden>
+          <button data-act="show-list" data-list="today" aria-pressed="true">今日<b></b></button>
+          <button data-act="show-list" data-list="overdue">逾期<b></b></button>
+          <button data-act="show-list" data-list="review">待复习<b></b></button>
+        </div>
         <div id="tasks"></div>
         <a class="more" href="#tasks">全部任务<i data-icon="ArrowUpRight"></i></a>
       </div>
@@ -82,6 +87,7 @@
           <div class="period-modes" role="group" aria-label="工作台周期"></div>
           <p class="home-lede" id="home-brief" aria-live="polite"></p>
           <div class="period-nav" hidden></div>
+          <section id="home-study" aria-label="接着学" hidden></section>
         </div>
         <div class="home-grid">
           <a class="home-card home-card-tasks" href="#tasks">
@@ -175,7 +181,7 @@
     </section>
   </main>
   <footer>
-    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.2.2</span></div>
+    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.3.0</span></div>
     <form id="command">
       <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
       <input id="query" maxlength="4000" aria-label="输入随笔、账单或指令" placeholder="输入项目随笔、账单或指令…" autocomplete="off">

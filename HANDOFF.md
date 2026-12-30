@@ -1,5 +1,46 @@
 # Rysta 的数字终端 V0.2 · Project Observatory 交接
 
+## 2026-12-30 · 真实账号同号双窗口同步通过，云端已恢复为版本 3
+
+1. **当前总目标与验收标准**：真实账号能从本机上传，在另一份独立浏览器存储中下载、刷新后保留，退出只影响当前会话；再用第二个测试账号验证账号隔离。
+2. **已完成改动清单**：用户已在原 Edge 终端注册并登录。通过现有界面完成同账号联调，仅更新 `HANDOFF.md`；`.work/cloud-pair.mjs`、`.work/cloud-visible.ps1` 是 Git 忽略的临时本机辅助工具，后者的窗口进程号已过期。未改应用代码、远程配置或发布版本。
+3. **已运行验证与真实结果**：本机 4317 和真实 Auth settings 返回 200，匿名只查存档表权限仍为 401 / 42501。原 Edge 首传版本 1；隔离 B 端误将空存档上传成版本 2，原窗口的账号副本仍完整。用户在原窗口确认重新上传后，两端读到版本 3。B 下载前四项为 0，确认下载并刷新后，当前和云端均为任务 4、随记 3、支出 6、专注记录 1，计时未开始 25:00。B 退出后返回本地数据库并显示未登录，原窗口重新对比仍为版本 3、数量一致。已关闭临时 B。仅核对界面状态与数量，未逐条查看内容，未测第二个真实账号或实体设备；本轮未重跑整套回归。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。如有第二个独立测试账号，让用户在新的隔离普通窗口登录该账号，仅对比云端是否为空；没有就先等用户选择。此前双账号模拟回归已通过。若要防止再次误传，可考虑在本机四项全空、云端有记录时加强覆盖确认，尚未实施。
+5. **关键约束与已排雷结论**：个人记录已在云端，禁止用空白窗口上传或自动覆盖任何存档。新设备应在「重新对比」后选「下载云端」。不要复用旧进程号、读取登录凭据、运行真实库测试脚本或重复建表。仅本机 4317 接入了本次配置，线上发布另行安排。下方为历史。
+
+## 2026-12-30 · 真实 Supabase 项目已创建并接通本地终端（登录后同步待实测）
+
+1. **当前总目标与验收标准**：在用户确认的个人免费组织及亚太地区创建项目，为 Rysta 的数字终端启用邮箱登录、本人存档隔离和手动同步，本机能连接真实服务且匿名不能读表；真实账号还需上传、异端下载验收。
+2. **已完成改动清单**：经用户授权在其已登录的 Edge 控制台创建 `personal / rysta-digital-terminal`（Free、Asia-Pacific、Data API 开启、Healthy），查询原先没有 `public.snapshots` 后执行 `supabase/schema.sql` 的等价单行脚本，设置 Authentication Site URL 为 `http://127.0.0.1:4317/`。从可发布密钥行的官方复制按钮写入 Git 忽略的 `.env.local`，仅含项目地址和 Publishable key。Vite 4317 已加载。未改应用代码、未部署。`.work/sb-ui.ps1` 和 `.work/sb-project-ref.txt` 为本地临时辅助文件，窗口和页面随时可能变化。
+3. **已运行验证与真实结果**：SQL Editor 查询 `pg_class`、`pg_policies`、`pg_trigger`、`has_table_privilege`：RLS=true，4 策略、1 个 snapshots_updated_at 触发器、anon SELECT=false、authenticated SELECT=true。Supabase 页面曾因 Edge 翻译触发 `removeChild` 错误，恢复后通过上述查询确认建表已生效。无障碍文字中的公开密钥不完整，初测 `401 Invalid API key`，改用可发布密钥行复制按钮后，`node --env-file=.env.local` 实测 `/auth/v1/settings` 200，邮箱登录和注册启用、需要邮箱确认；无用户登录访问 `/rest/v1/snapshots?select=revision&limit=0` 返回预期 401 / 42501。Playwright 隔离 Edge 普通页面显示「未登录」、登录表单可用、页面内真实 Auth settings 请求 200。未注册用户、未发信、未实测登录后上传下载；沿用下方已通过的本地模拟回归。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。用户打开 `http://127.0.0.1:4317/` → 终端设置 → 云端同步 → 注册，完成邮箱验证后登录（浏览器登录 Supabase 控制台不等于终端账号）。使用隔离测试账号和临时数据进行同账号跨设备上传下载、不同账号隔离验收；未经用户选择不要上传个人存档。如将来发布，再按 `docs/DEPLOY.md` 第 6 节配置 GitHub 两项公开变量并把 Site URL 改为正式域名。未修改 GitHub 变量、未提交、推送或部署。
+5. **关键约束与已排雷结论**：忽略之前无关截图。不要重复创建项目、执行迁移或在真实项目运行 `supabase/test.sql`。不输出密钥、密码或登录会话；勿用演示页测试云同步。用户在使用 Edge，恢复操作前确认标签页与项目，避免改变浏览器全局偏好。上次空白 .env.local 记录已由本节取代，保留工作树既有修改。
+
+## 2026-12-30 · 可选 Supabase 账号与手动云端同步（本地验收通过，未配置真实项目）
+
+1. **当前总目标与验收标准**：未登录保持本机使用；登录后只读写自己的云端存档，对比后手动选择上传或下载并二次确认；断网时已打开的页面仍可编辑，重新联网不自动覆盖。
+2. **已完成改动清单**：接续原有未跟踪的 `src/supabase.js`、`supabase/schema.sql`、`supabase/README.md`。`createSupabaseClient` 处理邮箱注册/登录、会话刷新与按版本存取；`src/storage.js` 以项目及账号分开 IndexedDB 副本；`src/main.js` 的 `openCloud/syncCloud/applyCloud/logout`、`src/ui.js`、`src/style.css` 实现设置入口、对比与换号。`.gitignore`、空白 `.env.example` 和 `README.md` 同步。新增 `tests/supabase.test.js`、`tests/cloud.mjs`、`supabase/test.sql`，接入 `tests/browser.mjs`。
+3. **已运行验证与真实结果**：`npm run verify` 退出 0，125/125 单测、1691 模块构建、17 组浏览器回归与差异检查通过（`.work/supabase-verify.log`）。`node .work/snapshot-db-check/check.mjs` 及 `--upgrade` 在 PGlite 内存库模拟 Supabase 角色，通过新建/升级、重复执行、双账号、匿名与版本冲突测试。`node .work/cloud-qa.mjs` 模拟接口检查独立生产构建，320/390/1440 × 明暗 × 是否配置，54 个弹窗状态、306 次命中通过。未验证真实 Supabase、邮件投递或真机。
+   - 续接：`.github/workflows/release.yml` 的 `npm run verify` 读取两项 Supabase 仓库变量，更新 `docs/DEPLOY.md` 和 `supabase/README.md`。`node .work/release-check.mjs` 解析工作流并模拟传值，改前复现 `'未启用' !== '未登录'`；改后隔离 Edge 两次生产构建通过：有配置时模拟登录并读取空存档，无配置时保存随记、刷新恢复且无外部请求。另设独立构建变量后 `cloudChecks` 通过，改动差异检查通过。未重跑整套，未触发远程 Actions。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。已准备 Git 忽略的空白 `.env.local`，GitHub 仓库未设置两项变量。下一步按 `supabase/README.md` 执行 `supabase/schema.sql`、填写项目 URL 和 Publishable key、重启开发服务并用测试账号联调；线上启用另见 `docs/DEPLOY.md` 第 6 节。未提交、推送或部署；工作树另含下方知识库与今日行动改动。
+5. **关键约束与已排雷结论**：未填写真实密钥，前端只能用公开密钥。原 `pirten.local` 的 `current`、`pirten.local.v1` 和 `PIRTEN/1` 保留；会话按项目放在 `sessionStorage`，首次同步成功才为账号建立本机副本，退出回到原存档。未提供离线冷启动或多端自动合并。兼容/只读模式不开放新登录，演示隔离。禁止在真实项目运行仅供临时测试的 `supabase/test.sql`。
+
+## 2026-12-30 · ① 知识库「加入今日」＋④ 首页「今日行动」（本地验收通过）
+
+1. **当前总目标与验收标准**：从知识库标题或小节点「加入今日」，新标签页预填可编辑的标题、当地日期和原文锚点，取消不创建、保存后可返回原文。首页复用任务栏，今日和逾期分别计数，待复习只筛选到期未完成项；跨日、完成、撤销均同步。
+2. **已完成改动清单**：终端 `src/data.js` 的 `dailyActions/validate`、`src/main.js` 的 `route/saveForm/show-list`、`src/ui.js` 的 `dashboard/taskFlags`、`index.html`、`src/style.css`、`src/demo.js` 接入清单、复习标记及 `#study?` 预填。`tests/logic.test.js`、`tests/study.mjs`、`README.md` 同步。本次续作修正任务栏添加按钮越界 6 px，补冷启动和计数断言。知识库 `C:\Users\Rysta\Documents\deepseek-harness\default-workspace\c-kb` 的 `docs/.vitepress/theme/bookmark-buttons.ts`、`index.ts`、`custom.css` 挂载 `mountStudyLinks`，另有 `README.md` 和 `scripts/reading.test.mjs`，本次改为等待第五章目标小节再断言完整来源。
+3. **已运行验证与真实结果**：终端 `npm run verify` 退出 0，121/121 单测、1690 模块构建、16 组浏览器回归及差异检查通过（`.work/p1-final-verify.log`）。`node .work/p1-actions-layout.mjs` 六档宽度 × 明暗、264 次命中无失败（`.work/p1-actions-final.log`）。`node .work/p1-bridge.mjs` 用两站本地构建实点 1440 浅色长按小节和 320 深色线代真题，取消、保存、刷新、回到锚点及桌面站内往返通过。知识库 `node --test scripts/reading.test.mjs` 从 13/14 到 14/14，相关五个文件 `git diff --check` 通过。未验真机或线上联动。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机 `http://127.0.0.1:4317/?demo=1`；截图 `.work/p1-demo-add.png`、`.work/p1-demo-review.png`。两站均未提交或部署；如需发布，先让终端支持新链接再上线知识库入口。保留未跟踪的 `tests/study.mjs` 和知识库无关的 PTA 修改。
+5. **关键约束与已排雷结论**：知识库实际路由可带 `.html`，地址切换时旧正文还在，原文来源仍用无后缀的规范路径。跨站脚本在隔离 Edge 内把终端域名映射到本机 `dist`，知识库使用 4323。VitePress `preview` 忽略 `--host`，已关闭；复验用 Vite `preview({configFile:false,appType:'mpa',build:{outDir:'docs/.vitepress/dist'},preview:{host:'127.0.0.1',port:4323,strictPort:true}})` 并设 `PREVIEW_URL=http://127.0.0.1:4323`。勿用个人存档。下方为此前工作。
+
+## 2026-12-30 · P0 知识库「接着学」（本地验收通过）
+
+1. **当前总目标与验收标准**：粘贴知识库小节，确认后生成任务；从任务专注、回到原文、归档写随记并选填明日待办，跨日刷新后能继续同一节，不串章节或重启计时。
+2. **已完成改动清单**：`src/data.js` 的 `knowledgeLink/studyResume/cardRows/finishTimer/validate` 处理链接校验、续学排序、中文和编码链接搜索及归档快照。`src/main.js` 的 `assistant/saveForm/focusTask` 处理预填、随记和待办一起保存、从历史周期返回本轮专注。`index.html`、`src/ui.js`、`src/style.css`、`src/demo.js` 接入首页、表单、档案与演示。`README.md`、`tests/logic.test.js`、`tests/browser.mjs` 和新增 `tests/study.mjs` 同步。
+3. **已运行验证与真实结果**：首次全套通过后补测复现：查看前一天再从「接着学」返回仍在 `2026-12-30`（应为 `2026-12-31`），复制中文编码网址搜索得到 `undefined`。修正后最终 `npm run verify` 退出 0：120/120 单测、1690 模块构建、16 组生产浏览器回归及差异检查通过，日志 `.work/study-final-verify.log`。隔离 Edge 实测 ADC、长按、C 语言、线代四个原文锚点均进入可视区域。`node .work/p0-layout.mjs` 8 档宽度 × 明暗两主题，224 次控件命中通过，长任务与随记无横向溢出。未验实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机演示 `http://127.0.0.1:4317/?demo=1`，首页概览有 ADC 示例。P0 尚未提交、推送或部署；下方 v0.2.2 为此前发布记录。
+5. **关键约束与已排雷结论**：保留未跟踪的 `tests/study.mjs`。来源仅限 `https://rysta.pages.dev/` 下的文章或章节，去查询参数、保留锚点，旧存档仍为 `PIRTEN/1`。演示刷新即重置，跨日持久化须用隔离浏览器的普通页面。`.work/daily-idea.mjs`、`.work/study-link.html` 是草案，不是应用入口。
+
 ## v0.2.2 发布记录（2026-12-30）
 
 - 已发布版本 `v0.2.2`，发布提交 `c2b02e9`；标签最终指向 `61d59fc`（包含慢 CI 稳健性修复 `8aba940`、`e4f7659`、`fb9635c`、`c0ed59d`、`61d59fc`）。

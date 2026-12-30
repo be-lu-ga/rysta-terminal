@@ -29,9 +29,9 @@ function openDatabase() {
   return opening
 }
 
-async function readIndexed() {
+async function readIndexed(slot = current) {
   const db = await openDatabase()
-  return requestResult(db.transaction(storeName, 'readonly').objectStore(storeName).get(current))
+  return requestResult(db.transaction(storeName, 'readonly').objectStore(storeName).get(slot))
 }
 
 function conflict() {
@@ -45,7 +45,7 @@ async function writeIndexed(record, revision) {
   const transaction = db.transaction(storeName, 'readwrite')
   const store = transaction.objectStore(storeName)
   // Keep the revision check and replacement under the same IndexedDB write lock.
-  const previous = await requestResult(store.get(current))
+  const previous = await requestResult(store.get(record.id))
   if ((previous?.revision ?? 0) !== revision) throw conflict()
   store.put(record)
   await new Promise((resolve, reject) => {
@@ -88,8 +88,18 @@ function normalize(record) {
   }
 }
 
-export function loadSnapshot(create) {
+export function loadSnapshot(create, account) {
   return withLegacyLock(async () => {
+    if (account) {
+      const saved = await readIndexed(account)
+      if (saved) {
+        try {
+          return { ...normalize(saved), slot: account }
+        } catch {
+          return { invalid: true, revision: saved.revision ?? 0, backend: 'indexeddb', slot: account }
+        }
+      }
+    }
     let record
     try {
       record = await readIndexed()
@@ -126,9 +136,9 @@ export function loadSnapshot(create) {
   })
 }
 
-export async function readSnapshot(backend) {
-  if (backend === 'local') return legacySnapshot()
-  const record = await readIndexed()
+export async function readSnapshot(backend, slot = current) {
+  if (backend === 'local' && slot === current) return legacySnapshot()
+  const record = await readIndexed(slot)
   return record ? normalize(record) : null
 }
 
@@ -141,12 +151,12 @@ function writeLocal(data, revision) {
   return { raw, revision: raw, backend: 'local' }
 }
 
-export async function saveSnapshot(data, backend, revision) {
+export async function saveSnapshot(data, backend, revision, slot = current) {
   const checked = validate(data)
-  if (backend === 'local') return withLegacyLock(() => writeLocal(checked, revision))
+  if (backend === 'local' && slot === current) return withLegacyLock(() => writeLocal(checked, revision))
   const next = { revision: revision + 1, updatedAt: Date.now() }
-  await writeIndexed({ id: current, data: checked, ...next }, revision)
-  writePreferences(checked.settings)
+  await writeIndexed({ id: slot, data: checked, ...next }, revision)
+  if (slot === current) writePreferences(checked.settings)
   pulse()
   return { ...next, raw: JSON.stringify(checked), backend }
 }

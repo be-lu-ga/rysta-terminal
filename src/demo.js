@@ -1,4 +1,4 @@
-import { day, fresh, id } from './data.js'
+import { day, fresh, id, knowledgeLink } from './data.js'
 
 export function demoData(date, reduce) {
   const data = fresh(date, reduce)
@@ -11,10 +11,11 @@ export function demoData(date, reduce) {
   const task = (text, done, important = false, days = 0) =>
     ({ id: id(), text, date: ago(days), done, important })
   const adc = task('记录 ADC 采样曲线', false, true)
+  adc.source = knowledgeLink('https://rysta.pages.dev/knowledge/topics/signal-impedance-sampling#分阶段学习路径')
   const serial = task('跑通串口回传', true)
   const wiring = task('核对开发板原理图', true, false, 1)
   data.tasks.unshift(adc, serial)
-  data.tasks.push(task('整理实验台和跳线', true), task('复盘今天的测量误差', false),
+  data.tasks.push(task('整理实验台和跳线', true), { ...task('复盘今天的测量误差', false), review: true },
     wiring, task('预约下周实验室', false, false, -1))
 
   const session = (days, time, minutes, linked) => {
@@ -43,6 +44,7 @@ export function demoData(date, reduce) {
   data.notes.unshift(
     note(0, 'ADC 采样手记\n电位器停在中点，连续记录 100 个样本。保留原始值，再叠一条 8 点滑动平均曲线，对照波动和延迟。'),
     note(0, '串口调试记录\n把时间戳、原始读数和滤波值排成三列，下一次直接导入表格。'))
+  data.notes[0].source = adc.source
   data.notes.push(
     note(1, '原理图核对清单\n先记下开发板版本，再标出按键、指示灯和串口引脚。'),
     note(2, '错题本 · 节点电压法\n先标参考节点和电流方向，列完方程再代入数值。'),

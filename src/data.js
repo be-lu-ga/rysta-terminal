@@ -11,6 +11,15 @@ export const todayTasks = (data, date) => data.tasks.filter(t => t.date === date
 export const pending = (data, date) => data.tasks.filter(t => !t.done && t.date <= date)
 export const sessionMinutes = sessions => sessions.reduce((n, s) => n + s.minutes, 0)
 
+export function dailyActions(data, date) {
+  const open = pending(data, date).sort((a, b) => a.date.localeCompare(b.date))
+  return {
+    today: open.filter(t => t.date === date),
+    overdue: open.filter(t => t.date < date),
+    review: open.filter(t => t.review)
+  }
+}
+
 // Work in local calendar days, including when daylight saving changes the length of a day.
 export function shiftPeriod(unit, anchor, step) {
   const d = new Date(`${anchor}T12:00:00`)
@@ -83,6 +92,45 @@ export function ledgerSummary(data, range) {
   return { total, count: bills.length, stats, budget, usage: budget ? total / budget : 0 }
 }
 
+export function knowledgeLink(value) {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  const path = text.match(/^https:\/\/[^/@?#]+(\/[^?#]*)/i)?.[1]
+  if (!path || text.length > 2048 || /[\x00-\x1f\\]/.test(text)) return ''
+  try {
+    const url = new URL(text)
+    if (url.origin !== 'https://rysta.pages.dev' || url.username || url.password) return ''
+    const page = decodeURIComponent(path)
+    if (page.trim() === '/' || /\/\/|\/\.{1,2}(?:\/|$)/.test(page) ||
+        /[\x00-\x1f\\]/.test(page + decodeURIComponent(url.hash))) return ''
+    url.search = ''
+    return url.href.length <= 2048 ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
+export function studyResume(data, date) {
+  const { tasks, timer } = data
+  const linked = new Map(tasks.filter(r => r.source).map(r => [r.id, r]))
+  const current = linked.get(timer.taskId)
+  const active = !!current && (timer.until > 0 || timer.remaining < timer.minutes * 60000)
+  const recent = rows => rows.filter(r => r.source && r.date <= date).sort((a, b) => b.date.localeCompare(a.date))
+  const notes = recent(data.notes)
+  const sessions = recent(data.sessions.map(r => !r.source && linked.has(r.taskId)
+    ? { ...r, source: linked.get(r.taskId).source } : r))
+  const open = recent(tasks.filter(r => !r.done))
+  const last = sessions.find(r => {
+    const t = linked.get(r.taskId)
+    return t && !t.done && t.date === open[0]?.date && t.source === r.source
+  })
+  const task = active ? current : linked.get(last?.taskId) || open[0]
+  const latest = notes[0] && (!sessions[0] || notes[0].date >= sessions[0].date) ? notes[0] : sessions[0]
+  const source = task?.source || latest?.source
+  if (!source) return null
+  return { source, task, note: notes.find(r => r.source === source), session: sessions.find(r => r.source === source), active }
+}
+
 // The list and the 3D slots must use exactly the same ordering and filters.
 export function cardRows(data, view, filters, range, today = day()) {
   if (view === 'expenses') {
@@ -98,11 +146,14 @@ export function cardRows(data, view, filters, range, today = day()) {
   const kind = view === 'tasks' ? 'tasks' : filters.source
   const source = periodRows(data[kind], range)
   const query = view === 'tasks' ? '' : filters.search.trim().toLowerCase()
-  const tasks = kind === 'sessions' ? new Map(data.tasks.map(r => [r.id, r.text])) : null
+  const tasks = kind === 'sessions' ? new Map(data.tasks.map(r => [r.id, r])) : null
   return source.filter(r => view !== 'tasks' || !filters.task || r.done === (filters.task === 2)).map(r => {
-    if (kind === 'sessions') return {
-      kind, id: `focus-${r.until}`, date: r.date, text: tasks.get(r.taskId) || '独立专注',
-      detail: `${new Date(r.until).toTimeString().slice(0, 5)} · ${r.minutes} 分钟`, accent: 0xc4a380
+    if (kind === 'sessions') {
+      const task = tasks.get(r.taskId)
+      return {
+        kind, id: `focus-${r.until}`, date: r.date, text: task?.text || '独立专注', source: r.source || task?.source,
+        detail: `${new Date(r.until).toTimeString().slice(0, 5)} · ${r.minutes} 分钟`, accent: 0xc4a380
+      }
     }
     if (kind === 'tasks') {
       const overdue = !r.done && r.date < today
@@ -111,7 +162,8 @@ export function cardRows(data, view, filters, range, today = day()) {
         accent: overdue ? 0xb36b45 : r.done ? 0x769985 : r.important ? 0xba8459 : view === 'tasks' ? 0x8b8882 : 0xe7e5e1 }
     }
     return { ...r, kind, detail: `${r.text.length} 字`, accent: 0xa3acae }
-  }).filter(r => !query || r.text.toLowerCase().includes(query))
+  }).filter(r => !query || r.text.toLowerCase().includes(query) ||
+    (r.source && (r.source.toLowerCase().includes(query) || decodeURIComponent(r.source).toLowerCase().includes(query))))
 }
 
 export function newTimer(minutes, taskId = '') {
@@ -128,7 +180,11 @@ export function finishTimer(data, now) {
   if (!data.timer.until || now < data.timer.until) return false
   const { until, minutes, taskId } = data.timer
   const session = { date: day(new Date(until)), until, minutes }
-  if (taskId) session.taskId = taskId
+  if (taskId) {
+    session.taskId = taskId
+    const source = data.tasks.find(r => r.id === taskId)?.source
+    if (source) session.source = source
+  }
   data.sessions.unshift(session)
   data.timer = newTimer(minutes)
   return true
@@ -163,6 +219,7 @@ const validCents = n => Number.isInteger(n) && n >= 1 && n <= 999999999
 const flag = v => typeof v === 'boolean'
 const timestamp = n => Number.isSafeInteger(n) && n >= 0 && n <= 253402300799999
 const recordId = v => typeof v === 'string' && /^[a-z0-9-]{1,64}$/i.test(v)
+const validSource = v => v === undefined || (v && knowledgeLink(v) === v)
 
 export function validate(data) {
   const invalid = () => { throw Error('无效的终端数据，原存档未更改。') }
@@ -174,7 +231,7 @@ export function validate(data) {
       !Number.isInteger(t.remaining) || t.remaining <= 0 || t.remaining > t.minutes * 60000 ||
       (t.taskId !== undefined && !recordId(t.taskId))) invalid()
   if (!Array.isArray(sessions) || sessions.some(r => !validDate(r?.date) ||
-      !duration(r.minutes) || !timestamp(r.until) ||
+      !duration(r.minutes) || !timestamp(r.until) || !validSource(r.source) ||
       (r.taskId !== undefined && !recordId(r.taskId)))) invalid()
   const ids = new Set()
   for (const [list, max] of [['tasks', 100], ['notes', 4000], ['expenses', 100]]) {
@@ -182,8 +239,8 @@ export function validate(data) {
     for (const r of data[list]) {
       if (!validDate(r?.date) || typeof r.text !== 'string' || !r.text.trim() || r.text.length > max ||
           typeof r.id !== 'string' || !/^[a-z0-9-]{1,64}$/i.test(r.id) || ids.has(r.id) ||
-          (r.sample !== undefined && !flag(r.sample))) invalid()
-      if (list === 'tasks' && (!flag(r.done) || !flag(r.important))) invalid()
+          (r.sample !== undefined && !flag(r.sample)) || !validSource(r.source)) invalid()
+      if (list === 'tasks' && (!flag(r.done) || !flag(r.important) || (r.review !== undefined && !flag(r.review)))) invalid()
       if (list === 'expenses' && (!categories.includes(r.category) || !validCents(r.cents))) invalid()
       ids.add(r.id)
     }

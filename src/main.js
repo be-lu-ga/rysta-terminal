@@ -1,15 +1,19 @@
 import '@fontsource-variable/space-grotesk'
-import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary } from './data.js'
-import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod } from './ui.js'
+import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink } from './data.js'
+import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
 import { ask, localModels, searchNotes } from './models.js'
 import { demoData } from './demo.js'
 import { mountGrowth } from './growth-view.js'
 import { loadSnapshot, readSnapshot, saveSnapshot, signalKey } from './storage.js'
+import cloud from './supabase.js'
 
 const demo = document.documentElement.dataset.demo === 'true'
+// Email confirmation returns a fragment. Only an explicit password login opens a workspace.
+const emailReturn = !demo && cloud.configured && /^#(access_token|error)=/.test(location.hash)
+if (emailReturn) history.replaceState(null, '', location.pathname + location.search)
 const growthShowcase = demo && new URLSearchParams(location.search).get('growth-demo') === '1'
 const panel = $('#panel'), editor = $('#editor'), toast = $('#toast')
-const filters = { task: 0, source: 'notes', search: '', category: '', ledgerReturn: null }
+const filters = { task: 0, source: 'notes', search: '', category: '', ledgerReturn: null, list: 'today' }
 const periods = {
   home: { unit: 'overview' }, tasks: { unit: 'day' }, focus: { unit: 'day' },
   expenses: { unit: 'month' }, notes: { unit: 'all' }
@@ -20,6 +24,7 @@ let rows = [], selected = -1, linked = null, revealHandle, previewHandle, swipe,
 let date = day(), current = '', scene, toastHandle, confirmAction, audio, taskProgress = 0
 let raw, data, modelRequest, modelQuery = '', locked = false, sceneError = false, sceneReady
 let storageBackend = 'indexeddb', revision = 0, writeQueue = Promise.resolve(), ready = false
+let localSlot, cloudRequest, comparison
 let draft, pendingExit, returnFocus, restoring = false
 let pageUrl = location.href
 let taskPosition, taskTarget, failedArchive, finishPending = false
@@ -85,7 +90,19 @@ function alertUser(message, label, action) {
 }
 
 function storageLabel() {
+  if (localSlot) return '账号副本'
   return storageBackend === 'indexeddb' ? '本地数据库' : '兼容存储'
+}
+
+function useSnapshot(snapshot) {
+  localSlot = snapshot.slot
+  storageBackend = snapshot.backend
+  revision = snapshot.revision
+  if (snapshot.invalid) throw Error('无效的终端数据。')
+  data = snapshot.data
+  raw = snapshot.raw
+  locked = false
+  $('#storage').textContent = storageLabel()
 }
 
 async function load() {
@@ -97,15 +114,12 @@ async function load() {
     $('.demo-notice').hidden = false
     return
   }
+  localSlot = cloud.slot || undefined
+  raw = undefined
+  revision = 0
+  storageBackend = 'indexeddb'
   try {
-    const snapshot = await loadSnapshot(() => fresh(date, reduce))
-    storageBackend = snapshot.backend
-    revision = snapshot.revision
-    if (snapshot.invalid) throw Error('无效的终端数据。')
-    data = snapshot.data
-    raw = snapshot.raw
-    locked = false
-    $('#storage').textContent = storageLabel()
+    useSnapshot(await loadSnapshot(() => fresh(date, reduce), localSlot))
   } catch {
     locked = true
     $('#storage').textContent = '只读模式'
@@ -117,13 +131,14 @@ async function load() {
 
 async function syncStorage() {
   if (demo) return false
+  const slot = localSlot
   let snapshot
   try {
-    snapshot = await readSnapshot(storageBackend)
+    snapshot = await readSnapshot(storageBackend, slot)
   } catch {
     return false
   }
-  if (!snapshot || snapshot.revision === revision ||
+  if (slot !== localSlot || !snapshot || snapshot.revision === revision ||
       (storageBackend === 'indexeddb' && snapshot.revision < revision)) return false
   data = snapshot.data
   raw = snapshot.raw
@@ -150,16 +165,24 @@ async function syncStorage() {
   return true
 }
 
+function enqueue(operation) {
+  const result = writeQueue.then(operation, operation)
+  writeQueue = result.catch(() => false)
+  return result
+}
+
 function change(mutate, restore = false) {
-  const operation = async () => {
+  const slot = localSlot
+  return enqueue(async () => {
     try {
+      if (slot !== localSlot) throw Error('已切换存档，请核对后重试。')
       if (locked && !restore) throw Error('存档只读，请先恢复备份。')
       if (await syncStorage()) throw Error('存档已更新，请核对后重试。')
       const next = structuredClone(data)
       mutate(next)
       const checked = validate(next)
       if (!demo) {
-        const saved = await saveSnapshot(checked, storageBackend, revision)
+        const saved = await saveSnapshot(checked, storageBackend, revision, localSlot)
         revision = saved.revision
         raw = saved.raw
       }
@@ -173,10 +196,7 @@ function change(mutate, restore = false) {
       alertUser(error.name === 'QuotaExceededError' ? '本地空间已满，未保存。' : error.message)
       return false
     }
-  }
-  const result = writeQueue.then(operation, operation)
-  writeQueue = result.catch(() => false)
-  return result
+  })
 }
 
 function focusState(now = Date.now()) {
@@ -366,7 +386,7 @@ function cancelSwipe() {
   scene.pull(null)
 }
 card.addEventListener('pointerdown', e => {
-  if (!e.isPrimary || e.button !== 0 || selected < 0 || rows.length < 2 || e.target.closest('button')) return
+  if (!e.isPrimary || e.button !== 0 || selected < 0 || rows.length < 2 || e.target.closest('button,a')) return
   if (e.pointerType === 'mouse' && e.target.closest('.paper-text')) return
   swipe = { id: e.pointerId, x: e.clientX, y: e.clientY, width: card.offsetWidth }
   card.setPointerCapture(e.pointerId)
@@ -541,11 +561,12 @@ window.addEventListener('resize', () => scene?.refreshRows())
 function render() {
   const active = document.activeElement
   const state = focusState()
-  taskProgress = dashboard(data, date, state, rangeFor('home'))
+  taskProgress = dashboard(data, date, state, rangeFor('home'), filters.list)
   growth?.update(data, date)
   if (!active.isConnected && active.dataset.act) {
     const { act, id } = active.dataset
-    focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`))
+    focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`) ||
+      (act === 'check' ? $('#action-tabs [aria-pressed=true]') : null))
   }
   syncThemeColor()
   scene?.sync(data.settings, taskProgress, state)
@@ -581,6 +602,12 @@ function route() {
   if (editor.open && isDirty() && location.href !== pageUrl) {
     askExit('navigate')
     return
+  }
+  const study = location.hash.startsWith('#study?') && new URLSearchParams(location.hash.slice(7))
+  if (study) {
+    history.replaceState(null, '', '#home')
+    periods.home = { unit: 'overview' }
+    filters.list = 'today'
   }
   pageUrl = location.href
   const hash = location.hash.slice(1)
@@ -659,12 +686,20 @@ function route() {
     }
   } else {
     panel.close()
-    if (entering && !growth) render()
+    if ((entering || study) && !growth) render()
+    if (study) {
+      const source = knowledgeLink(study.get('source'))
+      if (!source) return alertUser('知识库链接无效，未添加任务。')
+      const title = study.get('title')?.replace(/\s+/g, ' ').trim() || sourceTitle(source)
+      popup(editForm('tasks', date, { text: title.slice(0, 100), source }))
+    }
   }
 }
 
 function popup(html) {
   modelRequest?.abort()
+  cloudRequest?.abort()
+  comparison = null
   confirmAction = null
   pendingExit = draft = null
   if (!editor.open) returnFocus = document.activeElement
@@ -716,6 +751,10 @@ async function discardDraft() {
 }
 function closeEditor() {
   modelRequest?.abort()
+  cloudRequest?.abort()
+  comparison = null
+  const password = editor.querySelector('input[type=password]')
+  if (password) password.value = ''
   confirmAction = draft = pendingExit = null
   restoring = true
   editor.close()
@@ -840,19 +879,21 @@ async function toggleTimer() {
 }
 async function focusTask(taskId) {
   const task = data.tasks.find(r => r.id === taskId)
-  if (!task || task.done) return
+  if (!task) return
   await finishDue(Date.now())
   if (!canReset()) return
-  if (data.timer.taskId === taskId && focusState().active) {
+  const openFocus = () => {
+    if (task.source && !inPeriod(date, rangeFor('focus'))) periods.focus = { unit: 'day' }
     location.hash = 'focus'
-    return
   }
+  if (data.timer.taskId === taskId && focusState().active) return openFocus()
+  if (task.done) return
   const begin = async () => {
     const ok = canReset() && await change(d => {
       d.timer = newTimer(d.timer.minutes, taskId)
       start(d)
     })
-    if (ok) location.hash = 'focus'
+    if (ok) openFocus()
     return ok
   }
   if (data.timer.until || data.timer.remaining !== data.timer.minutes * 60000) {
@@ -909,6 +950,7 @@ async function saveForm(form) {
   const fields = new FormData(form)
   const kind = capture ? fields.get('kind') : form.dataset.kind
   if (kind === 'model') return runModel(form, fields)
+  if (kind === 'auth') return authenticate(form, fields)
   if (kind === 'timer') {
     const set = async () => canReset() && await change(d => { d.timer = newTimer(Number(fields.get('minutes'))) })
     if (data.timer.until || data.timer.remaining !== data.timer.minutes * 60000) {
@@ -948,12 +990,23 @@ async function saveForm(form) {
   const text = fields.get('text').trim()
   if (!text) return alertUser('内容不能为空。')
   const row = { id: uid || id(), text, date: fields.get('date') }
+  const link = kind !== 'expenses' && fields.get('knowledge')?.trim()
+  if (link) {
+    row.source = knowledgeLink(link)
+    if (!row.source) {
+      form.querySelector('#knowledge-error').hidden = false
+      form.elements.knowledge.setAttribute('aria-invalid', 'true')
+      return form.elements.knowledge.focus()
+    }
+  }
+  const nextTask = fields.get('nextTask')?.trim()
   if (kind === 'expenses') {
     row.cents = value
     row.category = fields.get('category')
   }
   if (kind === 'tasks') {
     row.important = fields.has('important')
+    if (fields.has('review')) row.review = true
     row.done = data.tasks.find(r => r.id === uid)?.done ?? false
   }
   if (await change(d => {
@@ -961,8 +1014,14 @@ async function saveForm(form) {
     if (uid && index < 0) throw Error('记录已不存在。')
     if (index < 0) d[kind].unshift(row)
     else d[kind][index] = row
+    if (nextTask) {
+      const next = { id: id(), text: nextTask, date: shiftPeriod('day', date, 1), important: false, done: false }
+      if (row.source) next.source = row.source
+      d.tasks.unshift(next)
+    }
   })) {
     closeEditor()
+    if (nextTask) return alertUser('随记已保存，已添加明日待办')
     if (capture) {
       $('#query').value = ''
       const label = { tasks: '任务', expenses: '账单' }[kind] || '记录'
@@ -1075,6 +1134,10 @@ async function runModel(form, fields) {
   }
 }
 function assistant(query) {
+  const source = knowledgeLink(query)
+  if (source) return popup(smartCaptureForm({
+    kind: 'tasks', text: sourceTitle(source).slice(0, 100), source, date, message: '已关联知识库，可把任务名称改成今天要做的事。'
+  }))
   modelQuery = query || $('#query').value.trim()
   let result
   try { result = interpret(query, data, date) } catch (error) { return alertUser(error.message) }
@@ -1115,6 +1178,145 @@ function backup() {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 5000)
 }
+
+function cloudError(error) {
+  if (error.status === 429) return '操作过于频繁，请稍后重试。'
+  if (error.code === 'email_not_confirmed') return '请先打开邮箱确认注册，再登录。'
+  if (error.code === 'invalid_credentials') return '邮箱或密码不正确。'
+  if (error.code === 'weak_password') return '密码不符合要求，请使用更长的密码。'
+  if (error.status === 401 || error.name === 'SupabaseAuthError') return '登录已失效，请退出后重新登录。本机副本已保留。'
+  if (error instanceof TypeError || error.name === 'TimeoutError') return '未能连接云端，本机存档已保留。联网后请重新对比。'
+  if (error.name === 'QuotaExceededError') return '本机空间已满，请导出备份并检查存储空间。'
+  if (error.name === 'SupabaseError') return `云端请求失败（${error.status}），请检查账号或服务配置。`
+  return error.message
+}
+
+function updateWorkspace(snapshot) {
+  if (snapshot) useSnapshot(snapshot)
+  failedArchive = null
+  modelQuery = filters.search = $('#query').value = ''
+  const search = panel.querySelector('input[type=search]')
+  if (search) search.value = ''
+  if (current) selectCard(-1)
+  render()
+}
+
+async function authenticate(form, fields) {
+  const email = fields.get('email').trim()
+  const submit = form.dataset.mode === 'signup' ? cloud.signUp : cloud.signIn
+  cloudRequest = new AbortController()
+  const { signal } = cloudRequest
+  try {
+    const result = await submit(email, fields.get('password'), { signal })
+    if (!result.session) return popup(authForm(false, email, '请查收确认邮件，完成验证后回来登录。'))
+    await openCloud()
+  } catch (error) {
+    if (signal.aborted) return
+    const hint = form.querySelector('[role=alert]')
+    hint.textContent = cloudError(error)
+    hint.hidden = false
+  }
+}
+
+async function openCloud() {
+  if (demo) return
+  if (!cloud.configured) return popup(`${heading('RefreshCw', '云端同步')}
+    <p class="answer">此站点尚未启用云端同步。记录仍保存在当前浏览器，可通过导出和恢复备份换设备。</p>
+    <div class="actions"><button data-act="settings" autofocus>返回设置</button></div>`)
+  if (!cloud.user) {
+    if (locked || storageBackend !== 'indexeddb') return popup(`${heading('RefreshCw', '云端同步')}
+      <p class="answer">请先恢复本机数据库，再登录同步账号。</p>
+      <div class="actions"><button data-act="settings" autofocus>返回设置</button></div>`)
+    return popup(authForm())
+  }
+  const email = cloud.user.email, slot = cloud.slot
+  popup(cloudForm(email, null, null, false, '正在读取存档…'))
+  cloudRequest = new AbortController()
+  const { signal } = cloudRequest
+  try {
+    if (!localSlot) {
+      await enqueue(async () => {
+        const existing = await readSnapshot('indexeddb', slot)
+        if (existing && !signal.aborted) updateWorkspace({ ...existing, slot })
+      })
+    }
+    signal.throwIfAborted()
+    if (locked || storageBackend !== 'indexeddb') throw Error('请先恢复本机数据库，再同步存档。')
+    const remote = await cloud.readSnapshot({ signal })
+    signal.throwIfAborted()
+    popup(cloudForm(email, data, remote, !localSlot))
+    comparison = { slot, revision, remote, local: data }
+  } catch (error) {
+    if (!signal.aborted) popup(cloudForm(email, locked ? null : data, null, false, cloudError(error)))
+  }
+}
+
+function syncCloud(upload) {
+  if (!comparison || (!upload && !comparison.remote) || !canReset()) return
+  const preview = comparison
+  const first = !localSlot
+  const remote = preview.remote
+  const warning = upload ? (remote ? '用本机存档覆盖此账号的云端存档。' : '将本机存档上传到此账号。') :
+    first ? '用云端存档建立本机账号副本。' : '用云端存档覆盖当前账号的本机副本。'
+  confirm(upload ? '上传本机存档' : '下载云端存档',
+    `${cloud.user.email}\n${warning}包含全部记录、计时和设置，不合并。${(upload ? remote : !first) ? '覆盖后无法撤销。' : ''}${first ? '原本机存档将保留。' : ''}`,
+    () => applyCloud(preview, upload), upload ? '确认上传' : '确认下载', upload ? 'Upload' : 'Download')
+}
+
+async function applyCloud({ slot, revision: compared, remote, local }, upload) {
+  const first = !localSlot
+  cloudRequest = new AbortController()
+  const { signal } = cloudRequest
+  const button = editor.querySelector('[data-act=confirm]')
+  button.disabled = true
+  button.textContent = '同步中…'
+  let uploaded = false
+  const checkLocal = async () => {
+    const current = await readSnapshot('indexeddb', localSlot)
+    if (cloud.slot !== slot || local !== data || compared !== current?.revision || !canReset() ||
+        (first && await readSnapshot('indexeddb', slot))) throw Error('本机存档已更新，请重新对比。')
+    signal.throwIfAborted()
+  }
+  try {
+    await writeQueue
+    await checkLocal()
+    if (upload) {
+      await cloud.saveSnapshot(local, remote?.revision ?? 0, { signal })
+      uploaded = true
+    } else if ((await cloud.readSnapshot({ signal }))?.revision !== remote.revision) {
+      throw Error('云端存档已更新，请重新对比后再下载。')
+    }
+    if (first || !upload) {
+      await enqueue(async () => {
+        await checkLocal()
+        const next = upload ? local : remote.data
+        const saved = await saveSnapshot(next, 'indexeddb', first ? 0 : compared, slot)
+        if (!signal.aborted) updateWorkspace({ ...saved, data: next, slot })
+      })
+    }
+    if (signal.aborted) return
+    closeEditor()
+    if (!upload) alertUser('已下载到本机账号副本')
+    else alertUser(data === local ? '已上传至云端' : '已上传对比时的版本，本机还有新修改')
+  } catch (error) {
+    if (signal.aborted) return
+    const message = (uploaded ? '云端已上传，本机副本未切换。' : '') + cloudError(error)
+    popup(cloudForm(cloud.user.email, data, null, first, message))
+  }
+}
+
+async function logout() {
+  popup(`${heading('RefreshCw', '退出登录')}<p class="answer" role="status">正在返回本机存档…</p>`)
+  const signedOut = cloud.signOut().then(() => true, () => false)
+  await enqueue(async () => {
+    await load()
+    updateWorkspace()
+    closeEditor()
+  })
+  const ok = await signedOut
+  if (!editor.open && !cloud.user) alertUser(ok ? '已退出登录，账号副本保留在本机' : '本机已退出，未能通知云端')
+}
+
 async function restore(file) {
   if (!file) return
   const input = $('#restore')
@@ -1122,20 +1324,9 @@ async function restore(file) {
     if (file.size > 12 * 1024 * 1024) return alertUser('备份超过 12 MB，请选择较小的备份。')
     const next = validate(JSON.parse(await file.text()))
     if (!editor.open || !input.isConnected) return
-    const counters = { tasks: '任务', notes: '随记', expenses: '支出', sessions: '专注记录' }
     const compared = raw
-    const status = timer => {
-      const seconds = Math.ceil(timeLeft(timer, Date.now()) / 1000)
-      const state = timer.until ? (seconds ? '进行中' : '已到期') :
-        timer.remaining < timer.minutes * 60000 ? '已暂停' : '未开始'
-      return `${state}<br>${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`
-    }
     popup(`${heading('Upload', '恢复备份')}
-      <table class="backup-compare"><thead><tr><th>内容</th><th>当前</th><th>备份</th></tr></thead>
-        <tbody>${Object.entries(counters).map(([key, label]) =>
-          `<tr><th scope="row">${label}</th><td>${locked ? '未知' : data[key].length}</td><td>${next[key].length}</td></tr>`).join('')}
-        <tr><th scope="row">专注计时</th><td>${locked ? '未知' : status(data.timer)}</td><td>${status(next.timer)}</td></tr></tbody>
-      </table>
+      ${compareSnapshots(locked ? null : data, next, '备份')}
       <p class="answer">恢复将覆盖全部记录、当前计时和终端设置，不能撤销。</p>
       ${raw ? `<button data-act="export">${icon('Download')}先导出当前存档</button>` : ''}
       <div class="actions"><button data-act="close" autofocus>取消</button>
@@ -1180,7 +1371,10 @@ const actions = {
       alertUser('已更新')
     }
   },
-  add: b => popup(editForm(b.dataset.kind, entryDate())),
+  add: b => {
+    const { kind, source } = b.dataset
+    popup(editForm(kind, entryDate(), source ? { source, text: kind === 'tasks' ? sourceTitle(source).slice(0, 100) : '' } : null))
+  },
   edit: b => {
     const { kind, id } = b.dataset
     popup(editForm(kind, date, data[kind].find(r => r.id === id)))
@@ -1194,6 +1388,11 @@ const actions = {
     else closeEditor()
   },
   check: checkTask,
+  'show-list': b => {
+    filters.list = b.dataset.list
+    render()
+    $('#tasks').scrollTop = 0
+  },
   'focus-task': b => focusTask(b.dataset.id),
   'return-task': b => {
     taskTarget = b.dataset.id
@@ -1229,7 +1428,7 @@ const actions = {
   extract: b => {
     const index = Number(b.dataset.index)
     if (scene) selectCard(index)
-    else popup(`${heading('Timer', '专注记录')}<p class="answer">${esc(rows[index].text)}\n${esc(rows[index].detail)}</p>`)
+    else popup(`${heading('Timer', '专注记录')}<p class="answer">${esc(rows[index].text)}\n${esc(rows[index].detail)}</p>${sourceLink(rows[index].source)}`)
   },
   eject: ejectCard,
   'back-card': () => turnCard(-1),
@@ -1257,7 +1456,12 @@ const actions = {
       else await document.documentElement.requestFullscreen()
     } catch { alertUser('此浏览器不支持全屏。') }
   },
-  settings: () => popup(settingsForm(data, demo)),
+  settings: () => popup(settingsForm(data, demo, !demo && (cloud.user?.email || (cloud.configured ? '未登录' : '未启用')))),
+  cloud: openCloud,
+  'cloud-mode': b => popup(authForm(b.form.dataset.mode === 'login', b.form.elements.email.value)),
+  'cloud-upload': () => syncCloud(true),
+  'cloud-download': () => syncCloud(false),
+  'cloud-logout': logout,
   review: () => popup(reviewDialog(data, date)),
   'capture-kind': setCaptureKind,
   'review-go': b => {
@@ -1356,6 +1560,14 @@ document.addEventListener('compositionend', search)
 document.addEventListener('input', e => {
   if (!ready) return
   search(e)
+  if (e.target.name === 'knowledge') {
+    const source = knowledgeLink(e.target.value)
+    const link = editor.querySelector('.knowledge-field a')
+    link.href = source || 'https://rysta.pages.dev/'
+    link.querySelector('span').textContent = source ? '打开原文' : '浏览知识库'
+    e.target.removeAttribute('aria-invalid')
+    $('#knowledge-error').hidden = true
+  }
   if (e.target.closest('.period-nav') && e.target.matches('input')) {
     const { anchor, unit } = rangeFor()
     if (!e.target.value || !e.target.validity.valid) {
@@ -1451,6 +1663,7 @@ async function boot() {
   ready = true
   render()
   route()
+  if (emailReturn) alertUser('请在「终端设置 → 云端同步」使用邮箱和密码登录。')
   tick()
   setInterval(tick, 500)
   document.addEventListener('visibilitychange', tick)

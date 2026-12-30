@@ -3,4 +3,7 @@
 /dist/
 /.work/
 /.wrangler/
+.env
+.env.*
+!.env.example
 *.log
