@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { stored } from './storage-helper.mjs'
+import { scaledTimeout } from './slow-mode.mjs'
 
 export async function studyChecks(browser, url) {
   await studyActions(browser, url)
@@ -19,7 +20,7 @@ export async function studyChecks(browser, url) {
     await page.clock.pauseAt(new Date('2026-12-31T16:00:00'))
     await page.goto(url)
     await page.waitForSelector('.home-dashboard')
-    await page.waitForSelector('#startup', { state: 'hidden', timeout: 15000 })
+  await page.waitForSelector('#startup', { state: 'hidden', timeout: scaledTimeout(15000) })
     const study = page.locator('#home-study')
     assert.equal(await study.locator('[data-act=add][data-kind=tasks]').count(), 1, 'sample tasks took over the main action')
     assert.equal(await study.locator('.knowledge-link').count(), 0)
@@ -34,7 +35,7 @@ export async function studyChecks(browser, url) {
     await page.click('nav a[href="#home"]')
     assert.equal(await study.locator('.primary').getAttribute('data-id'), overdue.id)
     await study.locator('.primary').press('Enter')
-    await page.waitForSelector('body[data-view=focus]', { timeout: 45000 })
+  await page.waitForSelector('body[data-view=focus]', { timeout: scaledTimeout(45000) })
     assert.equal(await page.inputValue('#panel .period-nav input'), '2026-12-31')
     assert.equal((await stored(page)).timer.taskId, overdue.id)
     await page.click('#panel [data-act=restart]')

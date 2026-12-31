@@ -73,6 +73,8 @@ ollama serve
 ## 验证
 
 - `npm run verify`：依次运行单测、构建、临时生产预览上的浏览器回归和工作区空白检查。预览占用 `127.0.0.1:4318`，结束后自动关闭。标签发布见[部署文档](docs/DEPLOY.md)。
+- `npm run test:slow`：构建后在 4 倍 CPU 降速下运行完整浏览器回归（`SLOW=0` 关闭、`SLOW=6` 指定倍率），超时自动随倍率放大。
+- `npm run test:flaky`：构建后在默认 4 倍 CPU 降速下重复运行 `intro,study,immersion` 三类脆弱用例 3 轮；用 `FLAKY_RUNS`、`FLAKY_CASES`、`SLOW` 覆盖，发布前要求见[部署文档](docs/DEPLOY.md)。
 - `npm run test:soak`：构建后单独运行，使用 4318 演示页面切换 144 次，检查活动画布上下文、任务绘制帧率和垃圾回收后的 JS 堆。它不测量整机或显存峰值。
 - `npm test`：数据、日期、金额、解析、备份和计时逻辑。
 - `npm run test:ui`：启动开发服务后运行。使用独立无头浏览器上下文做像素检查、交互与存档回归，截图写入 `.work/`，问答和天气服务为模拟。可以设置 `BASE_URL` 指向其他本地预览，`CHROME_PATH` 指定 Chromium 可执行文件。

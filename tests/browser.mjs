@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
+import { applySlowMode, scaledTimeout, slowEnabled, slowLabel } from './slow-mode.mjs'
 import { editing } from './editing.mjs'
 import { journey } from './journey.mjs'
 import { studyChecks } from './study.mjs'
@@ -23,6 +24,8 @@ const browser = await chromium.launch({
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'msedge' }),
   args: ['--enable-unsafe-swiftshader']
 })
+applySlowMode(browser)
+if (slowEnabled) console.log(`browser regression slow mode: ${slowLabel}`)
 browser.on('context', context => context.route('https://api.open-meteo.com/**', weatherFixture))
 const errors = []
 
@@ -38,7 +41,7 @@ async function open(viewport, hash = '', mobile = false) {
 
 async function home(page, name, cold = true) {
   await page.waitForSelector('.home-dashboard')
-  await page.waitForSelector('#startup', { state: 'hidden', timeout: 5000 })
+  await page.waitForSelector('#startup', { state: 'hidden', timeout: scaledTimeout(5000) })
   const demo = new URL(page.url()).searchParams.get('demo') === '1'
   assert.equal(await page.locator('a[href^="#"]:visible').count(), demo ? 14 : 13, 'duplicate workspace links')
   assert.equal(await page.locator('.notes .more').isVisible(), demo)
@@ -107,7 +110,7 @@ async function focus(page, name) {
   })
   await page.click('.rotor-time button')
   await page.waitForSelector('#world[data-phase=running]')
-  await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true, timeout: 60000 })
+  await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true, timeout: scaledTimeout(60000) })
   const restart = page.getByRole('button', { name: '重置计时' })
   assert.equal(await restart.count(), 1, 'missing focus timer reset')
   await restart.click()
@@ -216,7 +219,7 @@ async function previewNote(page) {
 
 async function inspectModel(page, name) {
   await page.click('.home-card-tasks')
-  await page.waitForSelector('#world[data-form=mobius][data-intro=done]', { timeout: 60000 })
+  await page.waitForSelector('#world[data-form=mobius][data-intro=done]', { timeout: scaledTimeout(60000) })
   await modelNavigation(page, 'tasks', '01 / MOBIUS · 莫比乌斯环')
   const box = await page.locator('#world').boundingBox()
   const scroll = await page.evaluate(() => scrollY)
@@ -313,7 +316,7 @@ async function inspectModel(page, name) {
     let pixels = 0
     for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
     return pixels > minimum
-  }, { index, minimum }, { polling: 100, timeout: 10000 })
+  }, { index, minimum }, { polling: 100, timeout: scaledTimeout(10000) })
   const [print, empty] = await layerPixels()
   assert.ok(print > 0 && !empty, 'missing registration marks or stale lock')
   await page.click('[data-act=blueprint]')
@@ -332,7 +335,7 @@ async function inspectModel(page, name) {
     let pixels = 0
     for (let i = 3; i < data.length; i += 4) if (data[i]) pixels++
     return pixels < 200
-  }, null, { polling: 100, timeout: 5000 })
+  }, null, { polling: 100, timeout: scaledTimeout(5000) })
   const near = await zoom()
   const rest = await wings(page)
   if (name === 'desktop') {
@@ -483,7 +486,7 @@ async function demo(page, name) {
   assert.equal(await page.textContent('#home-task-count'), '3 / 8')
   await inspectModel(page, name)
   await page.click('.home-card-ledger')
-  await page.waitForSelector('#world[data-form=helix][data-intro=done]', { timeout: 60000 })
+  await page.waitForSelector('#world[data-form=helix][data-intro=done]', { timeout: scaledTimeout(60000) })
   await modelNavigation(page, 'expenses', '03 / HELIX · 双螺旋')
   assert.equal(await page.locator('#panel .slip').count(), 10)
   await page.locator('#panel [data-act=extract]').first().click()
@@ -493,17 +496,17 @@ async function demo(page, name) {
   await page.screenshot({ path: `.work/${name}-reading.png` })
   if (name === 'desktop') await previewNote(page)
   await page.locator('.demo-exit').click({ noWaitAfter: true })
-  await page.waitForURL(url, { timeout: 60000 })
+  await page.waitForURL(url, { timeout: scaledTimeout(60000) })
   await page.waitForSelector('body[data-view=home]')
   assert.equal(await saved(), original)
   assert.equal(await page.textContent('#home-expense-total'), '¥0.00')
 }
 
-try {
+async function workspaceChecks() {
   const desktop = await open({ width: 1440, height: 900 })
   await home(desktop, 'desktop')
   await demo(desktop, 'desktop')
-  await desktop.waitForSelector('#startup', { state: 'hidden', timeout: 5000 })
+  await desktop.waitForSelector('#startup', { state: 'hidden', timeout: scaledTimeout(5000) })
   await desktop.locator('.home-card-tasks').press('Enter')
   await desktop.waitForSelector('body[data-view=tasks] #world[data-ready]')
   assert.equal(await desktop.locator('.panel').isVisible(), true)
@@ -519,10 +522,47 @@ try {
   await mobile.close()
 
   assert.deepEqual(errors, [])
-  console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
-  for (const check of [dailyChecks, metalChecks, specimenChecks, immersionChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, libraryChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
-    await check(browser, url)
-    console.log(`${check.name} passed`)
+}
+
+async function introChecks() {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(30000)
+  const pageErrors = []
+  page.on('pageerror', error => pageErrors.push(error.message))
+  try {
+    await page.goto(`${url}#tasks`)
+    await page.waitForSelector('body[data-view=tasks]')
+    await page.waitForSelector('#world[data-form=mobius][data-intro=done]', { timeout: scaledTimeout(60000) })
+    await page.goto(`${url}#expenses`)
+    await page.waitForSelector('body[data-view=expenses]')
+    await page.waitForSelector('#world[data-form=helix][data-intro=done]', { timeout: scaledTimeout(60000) })
+    assert.deepEqual(pageErrors, [])
+  } finally {
+    await page.close()
+  }
+}
+
+const checkList = [dailyChecks, metalChecks, specimenChecks, immersionChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, libraryChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]
+const cases = [
+  ['workspace', workspaceChecks, 'Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed'],
+  ['intro', introChecks, 'introChecks passed'],
+  ...checkList.map(check => [check.name, check, `${check.name} passed`])
+]
+const aliases = { study: 'studyChecks', immersion: 'immersionChecks' }
+const requested = (process.env.CASES || '').split(',').map(name => name.trim()).filter(Boolean)
+
+try {
+  const selected = requested.length
+    ? requested.map(name => {
+        const key = aliases[name] || name
+        const entry = cases.find(([id]) => id === key)
+        if (!entry) throw new Error(`Unknown CASES entry: ${name}`)
+        return entry
+      })
+    : cases.filter(([id]) => id !== 'intro')
+  for (const [, run, label] of selected) {
+    await run(browser, url)
+    console.log(label)
   }
 } finally {
   await browser.close()

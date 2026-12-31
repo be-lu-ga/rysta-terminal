@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { stored } from './storage-helper.mjs'
+import { scaledTimeout } from './slow-mode.mjs'
 
 export function weatherFixture(route) {
   const params = new URL(route.request().url()).searchParams
@@ -55,10 +56,10 @@ export async function dailyChecks(browser, url) {
     const other = await context.newPage()
     await other.route('https://api.open-meteo.com/**', weatherFixture)
     await other.goto(url)
-    await other.locator('#fortune').filter({ hasText: '每日签到' }).waitFor({ timeout: 8000 })
+  await other.locator('#fortune').filter({ hasText: '每日签到' }).waitFor({ timeout: scaledTimeout(8000) })
     const reading = await checkIn(1)
     const sign = await fortune.innerText()
-    await other.locator('#fortune').filter({ hasText: '已签到' }).waitFor({ timeout: 8000 })
+  await other.locator('#fortune').filter({ hasText: '已签到' }).waitFor({ timeout: scaledTimeout(8000) })
     await other.locator('#fortune').press('Enter')
     assert.equal(await other.innerText('#editor'), reading)
     await other.keyboard.press('Escape')
