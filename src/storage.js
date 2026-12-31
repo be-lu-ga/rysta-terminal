@@ -40,14 +40,19 @@ function conflict() {
   return error
 }
 
-async function writeIndexed(record, revision) {
+async function writeIndexed(slot, write) {
   const db = await openDatabase()
   const transaction = db.transaction(storeName, 'readwrite')
   const store = transaction.objectStore(storeName)
   // Keep the revision check and replacement under the same IndexedDB write lock.
-  const previous = await requestResult(store.get(record.id))
-  if ((previous?.revision ?? 0) !== revision) throw conflict()
-  store.put(record)
+  const previous = await requestResult(store.get(slot))
+  try {
+    write(store, previous)
+  } catch (error) {
+    // A synchronous put failure does not roll back earlier requests by itself.
+    transaction.abort()
+    throw error
+  }
   await new Promise((resolve, reject) => {
     transaction.oncomplete = resolve
     transaction.onerror = () => reject(transaction.error || Error('本地数据库写入失败。'))
@@ -142,6 +147,25 @@ export async function readSnapshot(backend, slot = current) {
   return record ? normalize(record) : null
 }
 
+function backupSlot(slot, kind) {
+  if (!/^supabase:.+:[^:]+$/.test(slot) || !['upload', 'download'].includes(kind)) throw Error('无效的账号恢复点。')
+  return `${kind}:${slot}`
+}
+
+export async function readBackup(slot, kind) {
+  return readSnapshot('indexeddb', backupSlot(slot, kind))
+}
+
+export async function backupCloud(slot, remote) {
+  const id = backupSlot(slot, 'upload')
+  const data = validate(remote?.data)
+  if (!Number.isSafeInteger(remote.revision) || remote.revision < 1) throw Error('无效的云端版本。')
+  await writeIndexed(id, (store, previous) => {
+    if (previous && previous.revision >= remote.revision) return
+    store.put({ id, data, revision: remote.revision, updatedAt: Date.now() })
+  })
+}
+
 function writeLocal(data, revision) {
   if (localStorage.getItem(key) !== revision) throw conflict()
   const raw = JSON.stringify(data)
@@ -151,11 +175,18 @@ function writeLocal(data, revision) {
   return { raw, revision: raw, backend: 'local' }
 }
 
-export async function saveSnapshot(data, backend, revision, slot = current) {
+export async function saveSnapshot(data, backend, revision, slot = current, { backup = false } = {}) {
   const checked = validate(data)
+  const point = backup && backupSlot(slot, 'download')
   if (backend === 'local' && slot === current) return withLegacyLock(() => writeLocal(checked, revision))
   const next = { revision: revision + 1, updatedAt: Date.now() }
-  await writeIndexed({ id: slot, data: checked, ...next }, revision)
+  await writeIndexed(slot, (store, previous) => {
+    if ((previous?.revision ?? 0) !== revision) throw conflict()
+    if (point && previous) {
+      store.put({ id: point, data: validate(previous.data), revision: previous.revision, updatedAt: next.updatedAt })
+    }
+    store.put({ id: slot, data: checked, ...next })
+  })
   if (slot === current) writePreferences(checked.settings)
   pulse()
   return { ...next, raw: JSON.stringify(checked), backend }

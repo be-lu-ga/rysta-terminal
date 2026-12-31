@@ -1,4 +1,74 @@
-import { MeshPhysicalMaterial } from 'three'
+import { MeshPhysicalMaterial, ShaderMaterial } from 'three'
+
+// One printed insert per file. The metal in front of it is the translucent cover.
+export function archiveInsert() {
+  return new ShaderMaterial({
+    vertexShader: `
+      attribute vec2 polyShape;
+      varying vec2 board;
+      varying vec3 pigment;
+      void main() {
+        board = position.xy * vec2(1.6, 1.0);
+        pigment = instanceColor;
+        // A fractured file no longer has a continuous substrate.
+        vec3 p = polyShape.x > 0.0 ? vec3(0.0) : vec3(position.xy, 0.32);
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 board;
+      varying vec3 pigment;
+      void main() {
+        vec2 lens = board + vec2(0.167, 0.0);
+        float r = length(lens);
+        float aa = max(fwidth(r), 0.002);
+        vec2 corner = abs(board) - vec2(0.70, 0.40);
+        bool screw = length(corner) < 0.032;
+        bool trace = board.x > 0.30 && board.x < 0.61 && abs(board.y) < 0.23
+          && (board.y > 0.16 || abs(fract(board.y * 18.0) - 0.5) < 0.15);
+        if (r > 0.32 && !screw && !trace) discard;
+        float rim = smoothstep(0.016, 0.016 + aa, abs(r - 0.27));
+        vec3 ink = mix(vec3(0.09, 0.12, 0.14), pigment, 0.34);
+        vec3 crystal = pigment * (0.76 + 0.36 * lens.y - 0.55 * lens.x);
+        vec3 rings = mix(pigment, ink, rim);
+        rings += vec3(0.63) * (1.0 - smoothstep(0.0, aa + 0.012, abs(r - 0.216)));
+        gl_FragColor = vec4(screw || trace ? ink : mix(crystal, rings, smoothstep(0.17, 0.17 + aa, r)), 1.0);
+        #include <colorspace_fragment>
+      }
+    `
+  })
+}
+
+export function planetSurface() {
+  return new ShaderMaterial({
+    vertexShader: `
+      varying vec3 globe, facing;
+      void main() {
+        globe = normal;
+        facing = normalMatrix * normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 globe, facing;
+      void main() {
+        // The cloud belts rotate with the planet; the sunlight stays on the upper left.
+        vec3 p = normalize(globe), n = normalize(facing);
+        float eddy = sin(7.0 * p.x + 4.0 * p.z + 2.0 * sin(8.0 * p.y - 3.0 * p.x));
+        float lat = p.y + 0.032 * eddy + 0.009 * sin(p.z * 27.0 + p.x * 11.0 + eddy);
+        float belt = 0.5 + 0.32 * sin(16.0 * lat + 1.6 * sin(6.0 * lat)) + 0.18 * sin(42.0 * lat);
+        vec3 clouds = mix(vec3(0.28, 0.32, 0.48), vec3(0.94, 0.89, 0.79), belt);
+        clouds += 0.06 * sin(91.0 * lat + eddy) * (1.0 - smoothstep(0.01, 0.04, fwidth(lat)));
+        float sun = dot(n, normalize(vec3(-0.85, 0.58, 0.32)));
+        float light = smoothstep(-0.19, 0.42, sun) * (0.33 + 0.8 * max(sun, 0.0));
+        float rim = pow(1.0 - max(n.z, 0.0), 3.0);
+        vec3 color = clouds * (0.055 + light) + vec3(0.29, 0.43, 0.74) * rim * (0.3 + light);
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }
+    `
+  })
+}
 
 // Keep the frost attached to the moving plate. Use its physical dimensions so
 // long ledger bridges and thin fan blades have the same grain size.
@@ -132,6 +202,8 @@ export function brushedMetal(pointerLight, archiveFade) {
           outgoingLight += (1.0 - outgoingLight) * silverLight * band * (0.78 + 0.22 * max(glint, streak));
           diffuseColor.a = mix(diffuseColor.a, 1.0, band * streak);
         }
+        // A soft fill separates the archive's satin faces from the dark slots between them.
+        outgoingLight += haze * (0.18 + 0.17 * abs(n.y)) * (1.0 - outgoingLight);
         diffuseColor.a *= 1.0 - haze * (1.0 - smoothstep(0.0, 0.82, sweep));
         #include <opaque_fragment>
       `)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { editing } from './editing.mjs'
 import { journey } from './journey.mjs'
 import { studyChecks } from './study.mjs'
+import { libraryChecks } from './library.mjs'
 import { gestures } from './gestures.mjs'
 import { ledgerChecks } from './ledger.mjs'
 import { assistantChecks, smartCaptureChecks } from './assistant.mjs'
@@ -13,6 +14,7 @@ import { storageChecks } from './storage.mjs'
 import { cloudChecks } from './cloud.mjs'
 import { periodChecks, periodMotion, zoomFilters } from './periods.mjs'
 import { metalChecks } from './metal.mjs'
+import { specimenChecks } from './specimen.mjs'
 
 const url = process.env.BASE_URL || 'http://127.0.0.1:4317/'
 const browser = await chromium.launch({
@@ -33,8 +35,9 @@ async function open(viewport, hash = '', mobile = false) {
 
 async function home(page, name, cold = true) {
   await page.waitForSelector('.home-dashboard')
+  await page.waitForSelector('#startup', { state: 'hidden', timeout: 5000 })
   const demo = new URL(page.url()).searchParams.get('demo') === '1'
-  assert.equal(await page.locator('a[href^="#"]:visible').count(), demo ? 13 : 12, 'duplicate workspace links')
+  assert.equal(await page.locator('a[href^="#"]:visible').count(), demo ? 14 : 13, 'duplicate workspace links')
   assert.equal(await page.locator('.notes .more').isVisible(), demo)
   assert.ok(await page.locator('.tasks .more').isVisible())
   assert.equal(await page.title(), 'Rysta 的数字终端')
@@ -66,7 +69,7 @@ async function home(page, name, cold = true) {
 }
 
 async function modelNavigation(page, view, caption) {
-  assert.equal(await page.locator('a[href^="#"]:visible').count(), 7, `duplicate ${view} navigation`)
+  assert.equal(await page.locator('a[href^="#"]:visible').count(), 8, `duplicate ${view} navigation`)
   assert.deepEqual(await page.locator('nav a[aria-current=page]').evaluateAll(links => links.map(a => a.hash)), [`#${view}`])
   assert.equal(await page.innerText('#figure-name'), caption)
 }
@@ -162,7 +165,8 @@ async function checkReadingSpace(page) {
       centered: Math.abs(sheet.x + sheet.width / 2 - innerWidth / 2) < 1,
       clear: [60, innerWidth - 60].every(x => document.elementFromPoint(x, y) === world),
       toolbar: controls.top >= document.querySelector('header').getBoundingClientRect().bottom &&
-        controls.bottom <= box.top && controls.left >= 0 && controls.right <= innerWidth
+        controls.right <= innerWidth && controls.right >= innerWidth - 48 &&
+        (controls.bottom <= sheet.top || controls.left >= sheet.right)
     }
   })
   assert.ok(result.width === result.expected && result.buffer === result.width && result.centered &&
@@ -454,6 +458,17 @@ async function demo(page, name) {
   await page.click('#editor a[href="?demo=1"]')
   await page.waitForSelector('.demo-exit')
   await home(page, `${name}-demo`)
+  if (name === 'mobile') {
+    const navTop = (await page.locator('nav').boundingBox()).y
+    const cardsBottom = await page.locator('.home-card').evaluateAll(cards =>
+      Math.max(...cards.map(card => card.getBoundingClientRect().bottom)))
+    assert.ok(cardsBottom <= navTop, `mobile navigation covers ${cardsBottom - navTop}px of the home cards`)
+    const actions = await page.locator('#home-study :is(a,button)').evaluateAll(controls => controls.map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return height >= 44 && el.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+    }))
+    assert.deepEqual(actions, [true, true, true], 'study actions must be tappable on the first screen')
+  }
   await page.keyboard.press('ArrowRight')
   assert.equal(await page.textContent('#toast'), '')
   assert.deepEqual(await page.locator('.home-card strong').allTextContents(), ['3 / 8', '60 MIN', '¥236.80', '08'])
@@ -485,6 +500,7 @@ try {
   const desktop = await open({ width: 1440, height: 900 })
   await home(desktop, 'desktop')
   await demo(desktop, 'desktop')
+  await desktop.waitForSelector('#startup', { state: 'hidden', timeout: 5000 })
   await desktop.locator('.home-card-tasks').press('Enter')
   await desktop.waitForSelector('body[data-view=tasks] #world[data-ready]')
   assert.equal(await desktop.locator('.panel').isVisible(), true)
@@ -501,7 +517,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
-  for (const check of [metalChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
+  for (const check of [metalChecks, specimenChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, libraryChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
     await check(browser, url)
     console.log(`${check.name} passed`)
   }

@@ -247,7 +247,7 @@ export async function growthChecks(browser, url) {
     await page.goto(`${url}?demo=1`)
     await page.click('nav a[href="#growth"]')
     await grid.waitFor()
-    assert.equal(await page.locator('a[href^="#"]:visible').count(), 9)
+    assert.equal(await page.locator('a[href^="#"]:visible').count(), 10)
     assert.deepEqual(await totals(), ['28', '4', '180', '8', '¥236.80'])
     assert.match(await page.innerText('.monthly'), /44%/)
     assert.equal(await page.locator('.monthly .month-trend').count(), 4)

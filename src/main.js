@@ -1,11 +1,14 @@
 import '@fontsource-variable/space-grotesk'
-import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink } from './data.js'
-import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
+import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, applyRecap, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink, resourceLink, resourceTags } from './data.js'
+import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, recapForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
 import { ask, localModels, searchNotes } from './models.js'
 import { demoData } from './demo.js'
 import { mountGrowth } from './growth-view.js'
-import { loadSnapshot, readSnapshot, saveSnapshot, signalKey } from './storage.js'
+import { mountLibrary } from './library-view.js'
+import { loadSnapshot, readSnapshot, saveSnapshot, backupCloud, readBackup, signalKey } from './storage.js'
+import { syncSummary } from './sync.js'
 import cloud from './supabase.js'
+import { shareStudyTarget, studyTargets } from './study-target.js'
 
 const demo = document.documentElement.dataset.demo === 'true'
 // Email confirmation returns a fragment. Only an explicit password login opens a workspace.
@@ -19,6 +22,7 @@ const periods = {
   expenses: { unit: 'month' }, notes: { unit: 'all' }
 }
 const card = $('#cassette')
+const specimen = $('#specimen')
 const leaders = $('#leaders')
 let rows = [], selected = -1, linked = null, revealHandle, previewHandle, swipe, pendingRead
 let date = day(), current = '', scene, toastHandle, confirmAction, audio, taskProgress = 0
@@ -28,7 +32,7 @@ let localSlot, cloudRequest, comparison
 let draft, pendingExit, returnFocus, restoring = false
 let pageUrl = location.href
 let taskPosition, taskTarget, failedArchive, finishPending = false
-let growth
+let growth, library
 
 function rangeFor(view = current || 'home') {
   const { unit, anchor } = periods[view]
@@ -67,6 +71,9 @@ function entryDate() {
   return current === 'focus' || inPeriod(date, range) ? date : range.anchor
 }
 
+function toastHost() {
+  return editor.open ? editor : $('dialog:modal') || document.body
+}
 function alertUser(message, label, action) {
   const el = toast
   el.textContent = message
@@ -80,7 +87,7 @@ function alertUser(message, label, action) {
     }
     el.append(button)
   }
-  ;(editor.open ? editor : panel.matches(':modal') ? panel : document.body).append(el)
+  toastHost().append(el)
   el.classList.add('show')
   clearTimeout(toastHandle)
   toastHandle = setTimeout(() => {
@@ -103,6 +110,7 @@ function useSnapshot(snapshot) {
   raw = snapshot.raw
   locked = false
   $('#storage').textContent = storageLabel()
+  shareStudyTarget(localSlot, cloud.user?.email)
 }
 
 async function load() {
@@ -146,7 +154,7 @@ async function syncStorage() {
   render()
   if (editor.open) {
     if (draft?.id) {
-      const latest = data[draft.kind].find(row => row.id === draft.id)
+      const latest = data[draft.kind]?.find(row => row.id === draft.id)
       draft.conflict = JSON.stringify(latest) !== draft.original
       const form = draft.form
       form.querySelector('.conflict')?.remove()
@@ -289,7 +297,7 @@ function paintEntries(transition) {
   paintTimer()
 }
 function printCard(index, preview) {
-  card.innerHTML = cassette(rows, index, preview)
+  card.innerHTML = cassette(rows, index, preview, current === 'notes')
   hydrate(card)
 }
 function showCard(index, slot, { preview = false, repaint = false, returning = false } = {}) {
@@ -348,6 +356,7 @@ function railsHidden() {
   return !compact.matches && $('#world').classList.contains('magnified')
 }
 function selectCard(index, slot, options = {}) {
+  if (specimen.open) specimen.close()
   cancelSwipe()
   selected = rows[index] ? index : -1
   linkRow(-1)
@@ -505,7 +514,6 @@ function fallback() {
   selectCard(-1)
   sceneError = true
   document.body.dataset.scene = 'offline'
-  delete document.documentElement.dataset.boot
   $('#fallback').hidden = false
   leaders.replaceChildren()
 }
@@ -522,18 +530,18 @@ $('#world').addEventListener('webglcontextrestored', () => {
   sceneError = false
   $('#fallback').hidden = true
   document.body.dataset.scene = 'ready'
-  scene.setView(current || 'home')
+  scene.setView(current || (library ? 'library' : 'home'), null, library?.wall)
   render()
 })
 function ensureScene() {
-  if (scene || sceneError || !current) return Promise.resolve(scene)
+  if (scene || sceneError || (!current && !library)) return Promise.resolve(scene)
   if (sceneReady) return sceneReady
   document.body.dataset.scene = 'loading'
   sceneReady = import('./scene.js').then(({ createScene }) => {
-    if (!current) return null
+    if (!current && !library) return null
     scene = createScene($('#world'), pick, row => linkRow(row, true), projectRows, readyToRead)
     document.body.dataset.scene = 'ready'
-    scene.setView(current)
+    scene.setView(current || 'library', null, library?.wall)
     scene.sync(data.settings, taskProgress, focusState())
     paintEntries()
     return scene
@@ -563,6 +571,7 @@ function render() {
   const state = focusState()
   taskProgress = dashboard(data, date, state, rangeFor('home'), filters.list)
   growth?.update(data, date)
+  library?.update(data.resources)
   if (!active.isConnected && active.dataset.act) {
     const { act, id } = active.dataset
     focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`) ||
@@ -577,13 +586,14 @@ function render() {
 function syncThemeColor() {
   $('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--paper').trim()
 }
-function setView() {
-  if (current) ensureScene()
+function setView(origin) {
+  if (current || library) ensureScene()
   const docked = !!current
-  const view = growth ? 'growth' : current || 'home'
+  const view = library ? 'library' : growth ? 'growth' : current || 'home'
   const title = {
-    home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '档案阵列'
-  }[view]
+    home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '档案阵列',
+    library: '收藏星环'
+  }[view] || '观测站'
   document.body.classList.toggle('deck', docked)
   panel.classList.toggle('docked', docked)
   document.body.dataset.view = view
@@ -595,10 +605,10 @@ function setView() {
     tasks: '01 / MOBIUS', focus: '02 / TURBINE', expenses: '03 / HELIX', notes: '04 / ARCHIVE'
   }[view]
   $('#figure-name').textContent = current ? `${code} · ${title}` : ''
-  scene?.setView(current || 'home')
+  scene?.setView(current || (library ? 'library' : 'home'), origin, library?.wall)
 }
 function route() {
-  if (!ready) return
+  if (!ready || draft?.form.inert) return
   if (editor.open && isDirty() && location.href !== pageUrl) {
     askExit('navigate')
     return
@@ -613,9 +623,13 @@ function route() {
   const hash = location.hash.slice(1)
   const next = ['tasks', 'notes', 'focus', 'expenses'].includes(hash) ? hash : ''
   const archive = hash === 'growth' || hash === 'github'
-  const entering = current !== next || archive !== !!growth
+  const collection = hash === 'library'
+  const entering = current !== next || archive !== !!growth || collection !== !!library
+  if (entering && current === 'tasks') taskPosition = listPosition()
+  if (entering && (collection || library)) window.scrollTo(0, 0)
+  const origin = entering && !data.settings.reduce && (collection || next)
+    ? scene?.indexOrigin(collection) : null
   if (entering) {
-    if (current === 'tasks') taskPosition = listPosition()
     selectCard(-1)
     rows = []
     if (panel.open) panel.close()
@@ -625,6 +639,13 @@ function route() {
     }
   }
   current = next
+  if (collection) {
+    library ??= mountLibrary($('#library-view'), () => scene?.request())
+  } else if (library) {
+    if (library.overview.contains(toast)) document.body.append(toast)
+    library.dispose()
+    library = null
+  }
   if (archive) {
     growth ??= mountGrowth($('#archive-view'), demo, (kind, day) => {
       const view = kind === 'sessions' ? 'focus' : kind
@@ -648,9 +669,11 @@ function route() {
     growth = null
     window.scrollTo(0, 0)
   }
-  setView()
+  setView(origin)
+  // Measure the title rails only once the library owns the full page width.
+  library?.update(data.resources)
   document.querySelectorAll('nav a').forEach(a => {
-    if (a.hash === '#' + (growth ? 'growth' : current || 'home')) a.setAttribute('aria-current', 'page')
+    if (a.hash === '#' + document.body.dataset.view) a.setAttribute('aria-current', 'page')
     else a.removeAttribute('aria-current')
   })
   if (editor.open) closeEditor()
@@ -686,13 +709,42 @@ function route() {
     }
   } else {
     panel.close()
-    if ((entering || study) && !growth) render()
+    if ((entering || study) && !growth && !library) render()
     if (study) {
       const source = knowledgeLink(study.get('source'))
       if (!source) return alertUser('知识库链接无效，未添加任务。')
       const title = study.get('title')?.replace(/\s+/g, ' ').trim() || sourceTitle(source)
-      popup(editForm('tasks', date, { text: title.slice(0, 100), source }))
+      openStudyTask({ text: title.slice(0, 100), source })
     }
+  }
+}
+
+async function openStudyTask(row) {
+  const targets = !demo && cloud.configured && !cloud.user && !locked && storageBackend === 'indexeddb'
+    ? await studyTargets(cloud.config.url) : null
+  if (editor.open || location.hash !== '#home') return
+  popup(editForm('tasks', date, row, { targets }))
+  draft.targets = targets
+}
+
+async function saveStudyTask(form, target, row) {
+  if (!target) return alertUser('请选择保存位置。')
+  const { slot, label } = target
+  try {
+    const snapshot = await readSnapshot('indexeddb', slot)
+    const targets = await studyTargets(cloud.config.url)
+    if (draft?.form !== form || pendingExit) return
+    if (!snapshot || !targets.some(item => item.slot === slot)) {
+      return alertUser('账号页面已关闭或退出。请重新打开并登录，或改存本机。')
+    }
+    snapshot.data.tasks.unshift(row)
+    await saveSnapshot(snapshot.data, 'indexeddb', snapshot.revision, slot)
+    if (draft?.form === form) {
+      closeEditor()
+      alertUser(`已加入 ${label} 的账号副本，请回原标签页查看`)
+    }
+  } catch (error) {
+    if (draft?.form === form) alertUser(cloudError(error))
   }
 }
 
@@ -761,9 +813,10 @@ function closeEditor() {
   restoring = false
   if (returnFocus && !returnFocus.isConnected) {
     const { id, act } = returnFocus.dataset
-    const scope = selected >= 0 ? card : current ? panel : document
+    const scope = selected >= 0 ? card : current ? panel : library?.overview.open ? library.overview
+      : library ? $('#library-view') : document
     const button = id && scope.querySelector(`[data-act="${act}"][data-id="${id}"]`)
-    focusQuietly(button || scope.querySelector('[data-act=add]'))
+    focusQuietly(button || scope.querySelector('[data-act=add], [data-act=recap], [data-wall]'))
   }
 }
 window.addEventListener('beforeunload', e => {
@@ -779,6 +832,7 @@ function confirm(title, message, action, label = '确认', glyph = 'Info') {
   confirmAction = action
 }
 function closeDialog(dialog) {
+  if (draft?.form.inert) return
   if (dialog === panel) {
     history.replaceState(null, '', '#home')
     route()
@@ -791,9 +845,6 @@ for (const dialog of [panel, editor]) {
     e.preventDefault()
     closeDialog(dialog)
   })
-  dialog.addEventListener('close', () => {
-    if (dialog.contains(toast)) document.body.append(toast)
-  })
   dialog.addEventListener('click', e => {
     const r = dialog.getBoundingClientRect()
     if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
@@ -801,6 +852,9 @@ for (const dialog of [panel, editor]) {
     }
   })
 }
+document.addEventListener('close', e => {
+  if (e.target.contains(toast)) toastHost().append(toast)
+}, true)
 
 function armSound() {
   if (!data.settings.sound || !window.AudioContext) return
@@ -819,6 +873,7 @@ function tick() {
   }
   if (date !== today) {
     date = today
+    if (draft?.kind === 'recap') updateReviewDate(draft.form)
     render()
   }
   if (data.timer.until) {
@@ -843,7 +898,9 @@ async function finishDue(now, retry = false) {
     }
     failedArchive = null
     scene?.complete()
-    alertUser('本轮专注已完成')
+    const session = data.sessions[0]
+    if (editor.open) alertUser('本轮专注已完成，可稍后在专注档案写小结')
+    else alertUser('本轮专注已完成', '写小结', () => openRecap(session))
     if (data.settings.sound && audio?.state === 'running') {
       const source = audio.createOscillator(), gain = audio.createGain()
       source.frequency.value = 680
@@ -857,6 +914,18 @@ async function finishDue(now, retry = false) {
   } finally {
     finishPending = false
   }
+}
+function openRecap(session) {
+  if (editor.open || !session) return
+  const task = data.tasks.find(r => r.id === session.taskId)
+  popup(recapForm(date, session, task))
+  draft.recap = { session, task }
+}
+function updateReviewDate(form) {
+  const { reviewDays, reviewText, reviewDate } = form.elements
+  const days = Number(reviewDays.value)
+  reviewDate.value = days ? shiftPeriod('day', date, days) : '从今天起'
+  reviewText.disabled = reviewText.parentElement.hidden = !days
 }
 function start(d) {
   d.timer.until = Date.now() + d.timer.remaining
@@ -988,7 +1057,7 @@ async function saveForm(form) {
     return
   }
   const text = fields.get('text').trim()
-  if (!text) return alertUser('内容不能为空。')
+  if (kind !== 'recap' && !text) return alertUser('内容不能为空。')
   const row = { id: uid || id(), text, date: fields.get('date') }
   const link = kind !== 'expenses' && fields.get('knowledge')?.trim()
   if (link) {
@@ -999,29 +1068,69 @@ async function saveForm(form) {
       return form.elements.knowledge.focus()
     }
   }
-  const nextTask = fields.get('nextTask')?.trim()
+  if (kind === 'recap') {
+    const { recap } = draft
+    const options = { note: row, complete: fields.has('complete'), nextTask: fields.get('nextTask').trim(),
+      reviewDays: Number(fields.get('reviewDays')), reviewText: fields.get('reviewText') }
+    let due
+    form.inert = true
+    const saved = await change(d => { due = applyRecap(d, recap, date, options) })
+    form.inert = false
+    if (saved) {
+      closeEditor()
+      alertUser(due ? `已保存，${due} 复习` : '小结已保存')
+    }
+    if (location.href !== pageUrl) route()
+    return
+  }
   if (kind === 'expenses') {
     row.cents = value
     row.category = fields.get('category')
+  }
+  if (kind === 'resources') {
+    const invalid = (name, message) => {
+      const input = form.elements[name], hint = form.querySelector(`#${name}-error`)
+      hint.textContent = message
+      hint.hidden = false
+      input.setAttribute('aria-invalid', 'true')
+      input.oninput = () => {
+        hint.hidden = true
+        input.removeAttribute('aria-invalid')
+      }
+      input.focus()
+    }
+    row.type = fields.get('type')
+    row.unread = fields.has('unread')
+    row.url = resourceLink(fields.get('url'))
+    if (!row.url) return invalid('url', '请填写完整的 http:// 或 https:// 链接。')
+    if (data.resources?.some(r => r.id !== uid && r.url === row.url)) {
+      return invalid('url', '该链接已收藏，请编辑已有收藏。')
+    }
+    try {
+      row.tags = resourceTags(fields.get('tags'))
+    } catch (error) {
+      return invalid('tags', error.message)
+    }
   }
   if (kind === 'tasks') {
     row.important = fields.has('important')
     if (fields.has('review')) row.review = true
     row.done = data.tasks.find(r => r.id === uid)?.done ?? false
+    const destination = fields.get('destination')
+    if (draft?.targets?.length && destination !== 'local') {
+      return saveStudyTask(form, draft.targets[destination], row)
+    }
   }
   if (await change(d => {
+    if (kind === 'resources') d.resources ??= []
     const index = d[kind].findIndex(r => r.id === uid)
     if (uid && index < 0) throw Error('记录已不存在。')
+    if (kind === 'resources') row.date = index < 0 ? day() : d.resources[index].date
     if (index < 0) d[kind].unshift(row)
     else d[kind][index] = row
-    if (nextTask) {
-      const next = { id: id(), text: nextTask, date: shiftPeriod('day', date, 1), important: false, done: false }
-      if (row.source) next.source = row.source
-      d.tasks.unshift(next)
-    }
   })) {
     closeEditor()
-    if (nextTask) return alertUser('随记已保存，已添加明日待办')
+    if (kind === 'resources') library?.reveal(row.id)
     if (capture) {
       $('#query').value = ''
       const label = { tasks: '任务', expenses: '账单' }[kind] || '记录'
@@ -1198,6 +1307,7 @@ function updateWorkspace(snapshot) {
   const search = panel.querySelector('input[type=search]')
   if (search) search.value = ''
   if (current) selectCard(-1)
+  library?.reset()
   render()
 }
 
@@ -1229,8 +1339,8 @@ async function openCloud() {
       <div class="actions"><button data-act="settings" autofocus>返回设置</button></div>`)
     return popup(authForm())
   }
-  const email = cloud.user.email, slot = cloud.slot
-  popup(cloudForm(email, null, null, false, '正在读取存档…'))
+  const user = cloud.user, slot = cloud.slot
+  popup(cloudForm(user, null, { message: '正在读取存档…' }))
   cloudRequest = new AbortController()
   const { signal } = cloudRequest
   try {
@@ -1244,32 +1354,86 @@ async function openCloud() {
     if (locked || storageBackend !== 'indexeddb') throw Error('请先恢复本机数据库，再同步存档。')
     const remote = await cloud.readSnapshot({ signal })
     signal.throwIfAborted()
-    popup(cloudForm(email, data, remote, !localSlot))
-    comparison = { slot, revision, remote, local: data }
+    const diff = syncSummary(data, remote?.data)
+    popup(cloudForm(user, data, { remote, first: !localSlot, diff }))
+    comparison = { slot, revision, remote, local: data, diff }
   } catch (error) {
-    if (!signal.aborted) popup(cloudForm(email, locked ? null : data, null, false, cloudError(error)))
+    if (!signal.aborted) popup(cloudForm(user, locked ? null : data, { message: cloudError(error) }))
   }
 }
 
-function syncCloud(upload) {
-  if (!comparison || (!upload && !comparison.remote) || !canReset()) return
-  const preview = comparison
-  const first = !localSlot
-  const remote = preview.remote
-  const warning = upload ? (remote ? '用本机存档覆盖此账号的云端存档。' : '将本机存档上传到此账号。') :
-    first ? '用云端存档建立本机账号副本。' : '用云端存档覆盖当前账号的本机副本。'
-  confirm(upload ? '上传本机存档' : '下载云端存档',
-    `${cloud.user.email}\n${warning}包含全部记录、计时和设置，不合并。${(upload ? remote : !first) ? '覆盖后无法撤销。' : ''}${first ? '原本机存档将保留。' : ''}`,
-    () => applyCloud(preview, upload), upload ? '确认上传' : '确认下载', upload ? 'Upload' : 'Download')
+function replacementSummary(diff, upload) {
+  return `将替换 ${diff.changed} 条、移除 ${upload ? diff.onlyRemote : diff.onlyLocal} 条个人记录。覆盖前会在本机保留恢复点。`
 }
 
-async function applyCloud({ slot, revision: compared, remote, local }, upload) {
+function syncCloud(upload) {
+  if (!comparison?.diff || !canReset()) return
+  const preview = comparison
+  const first = !localSlot
+  const { remote, diff } = preview
+  if (upload ? diff.protectUpload : !remote || (!first && diff.protectDownload)) return
+  const direction = upload ? (remote ? '用本机存档覆盖云端存档' : '将本机存档上传到云端') :
+    first ? '用云端存档建立本机账号副本' : '用云端存档覆盖本机账号副本'
+  const replace = !diff.identical && (upload ? remote : !first)
+  const loss = diff.changed || (upload ? diff.onlyRemote : diff.onlyLocal)
+  popup(`${upload ? heading('Upload', '上传本机存档') : heading('Download', '下载云端存档')}
+    <div class="cloud-confirm">
+      <p>${esc(cloud.user.email)}</p>
+      <strong>${direction}</strong>
+      <p>包含全部记录、计时和设置，不合并。${first ? '原本机存档将保留。' : ''}</p>
+      ${replace ? `<p${loss ? ' class="cloud-warning"' : ''}>${loss ? icon('Info') : ''}${replacementSummary(diff, upload)}</p>` : ''}
+    </div>
+    <div class="actions"><button data-act="close" autofocus>取消</button>
+      <button class="primary" data-act="confirm">${upload ? '确认上传' : '确认下载'}</button></div>`)
+  confirmAction = () => applyCloud(preview, upload)
+}
+
+const pointNames = { upload: '上传前的云端存档', download: '覆盖前的本机副本' }
+async function cloudHistory() {
+  const slot = cloud.slot
+  if (!slot || locked) return
+  popup(`${heading('RotateCcw', '本机恢复点')}
+    <p class="answer">每个账号在本机保留两类恢复点，每类只留最近一份。恢复只写入本机账号副本，云端不会改变。</p>
+    <div class="cloud-points">正在读取…</div>
+    <div class="actions"><button data-act="cloud">返回对比</button></div>`)
+  const list = $('.cloud-points')
+  try {
+    const kinds = Object.keys(pointNames)
+    const points = await Promise.all(kinds.map(kind => readBackup(slot, kind)))
+    if (!list.isConnected || !editor.open || slot !== cloud.slot) return
+    comparison = { slot, points: Object.fromEntries(kinds.map((kind, i) => [kind, points[i]])) }
+    list.innerHTML = kinds.map((kind, i) => points[i] ? `<button data-act="cloud-restore" data-kind="${kind}">
+      ${pointNames[kind]}<time>${new Date(points[i].updatedAt).toLocaleString('zh-CN')}</time></button>` : '').join('') || '暂无恢复点'
+  } catch (error) {
+    list.textContent = cloudError(error)
+  }
+}
+
+function restorePoint(button) {
+  const kind = button.dataset.kind
+  const point = comparison?.points?.[kind]
+  if (!point || !canReset()) return
+  const diff = syncSummary(data, point.data)
+  const preview = { slot: comparison.slot, revision, local: data, point, diff }
+  const same = localSlot && diff.identical
+  const notice = same ? '恢复点与当前账号副本一致，无需恢复。' :
+    `${localSlot ? replacementSummary(diff, false) : '原本机存档将保留。'}恢复包含计时和设置，不上传云端。`
+  popup(`${heading('RotateCcw', '恢复到本机')}
+    <p class="answer">${pointNames[kind]} · ${new Date(point.updatedAt).toLocaleString('zh-CN')}</p>
+    ${compareSnapshots(data, point.data, '恢复点')}
+    <p class="answer">${notice}</p>
+    <div class="actions"><button data-act="cloud-history" autofocus>取消</button>
+      <button class="primary" data-act="confirm" ${same ? 'disabled' : ''}>确认恢复</button></div>`)
+  if (!same) confirmAction = () => applyCloud(preview, false)
+}
+
+async function applyCloud({ slot, revision: compared, remote, local, point, diff }, upload) {
   const first = !localSlot
   cloudRequest = new AbortController()
   const { signal } = cloudRequest
   const button = editor.querySelector('[data-act=confirm]')
   button.disabled = true
-  button.textContent = '同步中…'
+  button.textContent = point ? '恢复中…' : '同步中…'
   let uploaded = false
   const checkLocal = async () => {
     const current = await readSnapshot('indexeddb', localSlot)
@@ -1281,31 +1445,37 @@ async function applyCloud({ slot, revision: compared, remote, local }, upload) {
     await writeQueue
     await checkLocal()
     if (upload) {
+      if (remote && !diff.identical) {
+        await backupCloud(slot, remote)
+        await checkLocal()
+      }
       await cloud.saveSnapshot(local, remote?.revision ?? 0, { signal })
       uploaded = true
-    } else if ((await cloud.readSnapshot({ signal }))?.revision !== remote.revision) {
+    } else if (!point && (await cloud.readSnapshot({ signal }))?.revision !== remote.revision) {
       throw Error('云端存档已更新，请重新对比后再下载。')
     }
     if (first || !upload) {
       await enqueue(async () => {
         await checkLocal()
-        const next = upload ? local : remote.data
-        const saved = await saveSnapshot(next, 'indexeddb', first ? 0 : compared, slot)
+        const next = upload ? local : (point || remote).data
+        const saved = await saveSnapshot(next, 'indexeddb', first ? 0 : compared, slot, { backup: !first && !diff.identical })
         if (!signal.aborted) updateWorkspace({ ...saved, data: next, slot })
       })
     }
     if (signal.aborted) return
     closeEditor()
-    if (!upload) alertUser('已下载到本机账号副本')
+    if (point) alertUser('已恢复到本机账号副本，云端未改变')
+    else if (!upload) alertUser('已下载到本机账号副本')
     else alertUser(data === local ? '已上传至云端' : '已上传对比时的版本，本机还有新修改')
   } catch (error) {
     if (signal.aborted) return
     const message = (uploaded ? '云端已上传，本机副本未切换。' : '') + cloudError(error)
-    popup(cloudForm(cloud.user.email, data, null, first, message))
+    popup(cloudForm(cloud.user, data, { message }))
   }
 }
 
 async function logout() {
+  shareStudyTarget()
   popup(`${heading('RefreshCw', '退出登录')}<p class="answer" role="status">正在返回本机存档…</p>`)
   const signedOut = cloud.signOut().then(() => true, () => false)
   await enqueue(async () => {
@@ -1335,6 +1505,8 @@ async function restore(file) {
       if (compared !== raw) return alertUser('当前存档已更新，请重新导入并核对。')
       return await change(d => {
         for (const name of ['format', 'tasks', 'notes', 'expenses', 'sessions', 'timer', 'settings']) d[name] = next[name]
+        if (next.resources) d.resources = next.resources
+        else delete d.resources
       }, true)
     }
   } catch {
@@ -1383,17 +1555,27 @@ const actions = {
   keep: keepDraft,
   discard: discardDraft,
   latest: () => {
-    const latest = data[draft.kind].find(row => row.id === draft.id)
+    const latest = data[draft.kind]?.find(row => row.id === draft.id)
     if (latest) popup(editForm(draft.kind, date, latest))
     else closeEditor()
   },
   check: checkTask,
+  'toggle-read': b => change(d => {
+    const row = d.resources?.find(r => r.id === b.dataset.id)
+    if (!row) throw Error('收藏已不存在。')
+    row.unread = !row.unread
+  }),
   'show-list': b => {
     filters.list = b.dataset.list
     render()
     $('#tasks').scrollTop = 0
+    if (b.closest('#home-brief')) $('#action-tabs [aria-pressed=true]').focus()
   },
   'focus-task': b => focusTask(b.dataset.id),
+  recap: b => openRecap(periodRows(data.sessions, rangeFor('focus'))[b.dataset.index]),
+  'review-date': b => {
+    b.form.elements.date.value = shiftPeriod('day', date, Number(b.dataset.days))
+  },
   'return-task': b => {
     taskTarget = b.dataset.id
     if (!cardRows(data, 'tasks', filters, rangeFor('tasks')).some(r => r.id === taskTarget)) {
@@ -1431,6 +1613,18 @@ const actions = {
     else popup(`${heading('Timer', '专注记录')}<p class="answer">${esc(rows[index].text)}\n${esc(rows[index].detail)}</p>${sourceLink(rows[index].source)}`)
   },
   eject: ejectCard,
+  'inspect-file': async button => {
+    try {
+      const { inspectFile } = await import('./specimen-view.js')
+      if (button.isConnected && !card.inert && !specimen.open) {
+        button.focus({ preventScroll: true })
+        inspectFile(specimen, rows[selected], selected, data.settings)
+      }
+    } catch (error) {
+      console.warn('Archive inspection unavailable:', error)
+      alertUser('暂时无法打开三维检视')
+    }
+  },
   'back-card': () => turnCard(-1),
   'next-card': () => turnCard(1),
   play: toggleTimer,
@@ -1461,6 +1655,8 @@ const actions = {
   'cloud-mode': b => popup(authForm(b.form.dataset.mode === 'login', b.form.elements.email.value)),
   'cloud-upload': () => syncCloud(true),
   'cloud-download': () => syncCloud(false),
+  'cloud-history': cloudHistory,
+  'cloud-restore': restorePoint,
   'cloud-logout': logout,
   review: () => popup(reviewDialog(data, date)),
   'capture-kind': setCaptureKind,
@@ -1499,8 +1695,9 @@ const actions = {
 }
 document.addEventListener('click', e => {
   if (!ready) return
-  const link = e.target.closest('.home-card, .module .more')
+  const link = e.target.closest('.home-card, .module .more, .study-actions a[href="#focus"]')
   if (link?.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    if (link.closest('.study-actions') && inPeriod(date, rangeFor('focus'))) return
     const view = link.hash.slice(1)
     const normal = { tasks: 'day', focus: 'day', notes: 'all', expenses: 'month' }
     periods[view] = link.classList.contains('more') ? { unit: 'all' } :
@@ -1552,7 +1749,7 @@ document.addEventListener('submit', e => {
   }
 })
 function search(e) {
-  if (e.target.type !== 'search' || e.isComposing || filters.search === e.target.value) return
+  if (e.target.type !== 'search' || !panel.contains(e.target) || e.isComposing || filters.search === e.target.value) return
   filters.search = e.target.value
   paintEntries()
 }
@@ -1560,6 +1757,7 @@ document.addEventListener('compositionend', search)
 document.addEventListener('input', e => {
   if (!ready) return
   search(e)
+  if (e.target.id === 'recap-text') e.target.form.elements.date.required = !!e.target.value.trim()
   if (e.target.name === 'knowledge') {
     const source = knowledgeLink(e.target.value)
     const link = editor.querySelector('.knowledge-field a')
@@ -1579,6 +1777,7 @@ document.addEventListener('input', e => {
 })
 document.addEventListener('change', e => {
   if (!ready) return
+  if (e.target.name === 'reviewDays') updateReviewDate(e.target.form)
   if (e.target.name === 'source') {
     filters.source = e.target.value
     filters.search = ''
@@ -1608,19 +1807,23 @@ document.addEventListener('fullscreenchange', () => {
   hydrate(el.parentNode)
 })
 document.addEventListener('keydown', e => {
-  if (!ready) return
+  if (!ready || library?.overview.open || specimen.open) return
   if (e.key === 'Escape' && !editor.open && !e.isComposing && scene?.skipIntro()) {
     e.preventDefault()
     return
   }
-  if (!editor.open && panel.open && panel.classList.contains('docked') && !e.isComposing) {
+  const typing = e.target.matches('input,textarea,select,[contenteditable]')
+  const model = panel.open && panel.classList.contains('docked')
+  if (!editor.open && (model || (library && !typing)) && !e.isComposing) {
     if (e.key === 'Escape') {
       e.preventDefault()
+      if (library?.dismiss()) return
       if (selected >= 0) ejectCard()
       else if ($('[data-act=loupe]').getAttribute('aria-pressed') === 'true') actions.loupe()
       else if (scene?.zoomed()) actions.fit()
+      else if (library) location.hash = 'home'
       else closeDialog(panel)
-    } else if (!e.target.matches('input,textarea,select,[contenteditable]') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       if (selected >= 0) {
         if (e.key === 'ArrowLeft') actions['back-card']()
         if (e.key === 'ArrowRight') actions['next-card']()
@@ -1633,9 +1836,9 @@ document.addEventListener('keydown', e => {
         if (action && (!e.repeat || action !== 'blueprint')) actions[action]()
       }
     }
-    return
+    if (model || e.key === 'Escape') return
   }
-  if (editor.open || panel.open || e.target.matches('input,textarea,select') || e.isComposing) return
+  if (editor.open || panel.open || typing || e.isComposing) return
   if (growth && e.key === 'Escape') {
     location.hash = 'home'
     return
@@ -1643,7 +1846,7 @@ document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) {
     if (e.key.toLowerCase() === 'k') {
       e.preventDefault()
-      $('#query').focus()
+      $(library ? '#library-search' : '#query').focus()
     }
     return
   }
@@ -1652,6 +1855,10 @@ document.addEventListener('keydown', e => {
   if (fn) fn()
 })
 window.addEventListener('hashchange', route)
+window.addEventListener('pagehide', () => shareStudyTarget())
+window.addEventListener('pageshow', event => {
+  if (event.persisted && localSlot && !locked) shareStudyTarget(localSlot, cloud.user?.email)
+})
 window.addEventListener('storage', async event => {
   if ((event.key === signalKey || event.key === null) && await syncStorage() && !editor.open) {
     alertUser('已同步其他窗口的更改')

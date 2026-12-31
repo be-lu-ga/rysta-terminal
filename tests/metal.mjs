@@ -7,6 +7,7 @@ export async function metalChecks(browser) {
   try {
     const root = 'http://127.0.0.1/'
     const modules = ['src/engine/ribbon.js', 'src/engine/motion.js', 'src/engine/camera.js',
+      'src/engine/orbit.js',
       'src/engine/surface.js', 'src/vendor/yhmx/kinetics.js', 'node_modules/three/build/three.module.js',
       'node_modules/three/build/three.core.js', 'node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js']
     for (const path of modules) await page.route(root + path, route => route.fulfill({ path }))
@@ -24,7 +25,7 @@ export async function metalChecks(browser) {
       const camera = new T.OrthographicCamera(-9, 9, 5, -5, .1, 60)
       scene.add(camera, new T.HemisphereLight(0xeaf4ff, 0x929da8, 1.335))
       const r = createRibbon(camera, { style: {}, offsetWidth: 480, offsetHeight: 306 })
-      const [plates, contacts, tabs, ticks, files] = r.root.children
+      const [plates, contacts, tabs, ticks, files, , substrate] = r.root.children
       const gl = renderer.getContext()
       const pixels = new Uint8Array(width * height * 4)
       // Measure the whole wave, including the overlapping translucent bodies below the spines.
@@ -42,6 +43,19 @@ export async function metalChecks(browser) {
         }
         return blue / visible
       })
+      // A face-on file should have a solid optical insert inside a translucent perimeter.
+      plates.visible = contacts.visible = tabs.visible = ticks.visible = false
+      files.instanceMatrix.array.fill(0)
+      files.setMatrixAt(0, new T.Matrix4().makeScale(9, 6, .3))
+      files.instanceMatrix.needsUpdate = true
+      renderer.render(scene, camera)
+      gl.readPixels(width / 2 - 110, height / 2, 220, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      const opaque = x => pixels[x * 4 + 3] > 245
+      const window = pixels[3]
+      const core = Array.from({ length: 84 }, (_, i) => i + 42).filter(opaque)
+      const detail = core.map(i => pixels[i * 4 + 1])
+      const insert = { window, solid: core.length, contrast: Math.max(...detail) - Math.min(...detail) }
+      plates.visible = true
       const measure = base => {
         plates.instanceMatrix.array.fill(0)
         r.debris.forEach((part, i) => {
@@ -75,7 +89,7 @@ export async function metalChecks(browser) {
           Object.assign(camera, { left: -9, right: 9, top: 5, bottom: -5 })
           r.select(0, slot)
           r.update({ time: 0, dt: 0, reduce: true, width: 1440, height: 800, focus: {}, intro: 1, weights })
-          contacts.visible = tabs.visible = ticks.visible = files.visible = false
+          contacts.visible = tabs.visible = ticks.visible = files.visible = substrate.visible = false
           // Centre each shard at the original scale of 80 pixels per model unit.
           Object.assign(camera, { left: -3.2, right: 3.2, top: 2.4, bottom: -2.4 })
           camera.updateProjectionMatrix()
@@ -112,8 +126,11 @@ export async function metalChecks(browser) {
       }
       const base = light(), left = light(-.5), right = light(.5), rest = light()
       renderer.dispose()
-      return { results, blueShare, contrast: Math.max(...profile) - Math.min(...profile), base, left, right, rest }
+      return { results, blueShare, insert, contrast: Math.max(...profile) - Math.min(...profile), base, left, right, rest }
     })
+    const { window, solid, contrast } = samples.insert
+    assert.ok(window > 40 && window < 220 && solid > 50 && contrast > 26,
+      `archive file lost its window, solid insert or optical rings: ${JSON.stringify(samples.insert)}`)
     assert.ok(samples.blueShare.every(share => share < .05), `blue cast on archive fins: ${samples.blueShare}`)
     assert.ok(samples.contrast < 8, `painted shadow on a flat plate: ${samples.contrast}`)
     for (const [side, offset] of [['left', 0], ['right', 2]]) {

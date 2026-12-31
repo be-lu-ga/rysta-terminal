@@ -1,0 +1,75 @@
+#specimen {
+  width: min(1320px, 95vw);
+  height: min(900px, 92dvh);
+  max-width: 100%;
+  max-height: 100dvh;
+  padding: 0;
+  background: var(--paper);
+  overflow: hidden;
+  --inset: clamp(12px, 2.5vw, 36px);
+}
+#specimen[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+#specimen::backdrop { background: #12171991; }
+#specimen button { min-width: 44px; height: 44px; padding-inline: 12px; white-space: nowrap; font-weight: 600; }
+#specimen button[aria-pressed=true] { color: var(--signal-ink); background: var(--file-ink); }
+#specimen button:hover { background: var(--ink); color: var(--inverse); }
+#specimen button svg { width: 17px; height: 17px; }
+.specimen-bar, .specimen-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px var(--inset);
+  gap: 14px;
+}
+.specimen-bar { border-bottom: 1px solid var(--line); }
+.specimen-bar > div { flex: 1; min-width: 0; padding-left: 18px; border-left: 3px solid var(--file-ink); }
+.specimen-bar h2 { display: block; margin: 3px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#specimen small, .specimen-bar output { font: 12px var(--mono); color: var(--muted); }
+.specimen-stage {
+  position: relative;
+  min-height: 0;
+  background: radial-gradient(circle, var(--line) .75px, transparent 1px) center / 22px 22px;
+}
+.specimen-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.specimen-stage canvas:active { cursor: grabbing; }
+.specimen-stage canvas:focus-visible { outline-offset: -3px; }
+.specimen-labels { pointer-events: none; }
+.specimen-labels span {
+  position: absolute;
+  left: var(--pos);
+  bottom: 4%;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.specimen-labels b { font: 600 12px var(--mono); color: var(--ink); border-top: 2px solid var(--file-ink); padding-top: 4px; }
+.specimen-labels.portrait span { left: 10px; top: var(--pos); translate: 0 -50%; bottom: auto; background: var(--paper); }
+.specimen-tools { border-top: 1px solid var(--line); }
+.specimen-tools > div { display: flex; align-items: center; border: 1px solid var(--line); }
+.specimen-tools button + button { border-left: 1px solid var(--line); }
+@media (max-width: 900px), (max-height: 540px) {
+  #specimen {
+    width: 100%; height: 100dvh; border: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .specimen-bar, .specimen-tools { gap: 6px; padding-block: 6px; }
+  .specimen-bar h2 { font-size: 15px; }
+  .specimen-bar > div { padding-left: 9px; }
+  .specimen-tools small { display: none; }
+  #specimen button { padding-inline: 8px; gap: 4px; font-size: 13px; }
+  .specimen-labels span { font-size: 10px; gap: 1px; }
+}
+@media (max-width: 380px) {
+  #specimen .specimen-tools button:not([aria-label]) svg { display: none; }
+  .specimen-bar output { display: none; }
+}
+@media (max-height: 440px) {
+  .specimen-labels span { bottom: 2%; background: var(--paper); }
+}
+@media (max-height: 440px) and (orientation: landscape) {
+  .specimen-labels span { font-size: 9px; }
+}

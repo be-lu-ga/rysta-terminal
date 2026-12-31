@@ -110,6 +110,28 @@ export function knowledgeLink(value) {
   }
 }
 
+export const resourceTypes = ['网站', '论文', '视频', '工具']
+const tagSeparator = /[\s,，、]+/
+
+export function resourceLink(value) {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text.length > 2048 || /[\x00-\x1f\\]/.test(text) || !/^https?:\/\/[^/@?#\s]+(?:[/?#]|$)/i.test(text)) return ''
+  try {
+    const url = new URL(text)
+    return url.href.length <= 2048 ? url.href : ''
+  } catch {
+    return ''
+  }
+}
+
+export function resourceTags(value) {
+  const tags = [...new Set(value.split(tagSeparator).filter(Boolean))]
+  if (tags.length > 8) throw Error('每条资源最多添加 8 个标签。')
+  if (tags.some(tag => tag.length > 20)) throw Error('每个标签最多 20 个字。')
+  return tags
+}
+
 export function studyResume(data, date) {
   const { tasks, timer } = data
   const linked = new Map(tasks.filter(r => r.source).map(r => [r.id, r]))
@@ -190,6 +212,38 @@ export function finishTimer(data, now) {
   return true
 }
 
+export const reviewIntervals = [1, 3, 7, 14]
+
+export function applyRecap(data, { session, task }, today, { note, complete, nextTask, reviewDays = 0, reviewText }) {
+  if (!data.sessions.some(s => s.until === session.until && s.date === session.date &&
+      s.taskId === session.taskId && s.minutes === session.minutes && s.source === session.source)) {
+    throw Error('专注记录已变更，请重新打开小结。')
+  }
+  if (reviewDays !== 0 && !reviewIntervals.includes(reviewDays)) throw Error('请选择有效的复习间隔。')
+  const title = reviewText?.trim()
+  if (reviewDays && !title) throw Error('请填写复习内容。')
+  if (!complete && !note.text && !nextTask && !reviewDays) throw Error('请至少选择一项操作或写下随记。')
+  const due = reviewDays && shiftPeriod('day', today, reviewDays)
+  const tomorrow = nextTask && shiftPeriod('day', today, 1)
+  if ((reviewDays && !due) || (nextTask && !tomorrow)) throw Error('安排的日期超出范围。')
+  if (due && data.tasks.some(t => t.review && !t.done && t.date === due && t.text === title && t.source === note.source)) {
+    throw Error('当天已有相同复习，请选「不安排」或修改复习内容。')
+  }
+  if (complete) {
+    const current = data.tasks.find(r => r.id === session.taskId)
+    if (!current || current.done || JSON.stringify(current) !== JSON.stringify(task)) {
+      throw Error('关联任务已变更，请取消勾选或重新打开小结。')
+    }
+    current.done = true
+    delete current.sample
+  }
+  if (note.text) data.notes.unshift(note)
+  const linked = note.source ? { source: note.source } : {}
+  if (nextTask) data.tasks.unshift({ id: id(), text: nextTask, date: tomorrow, important: false, done: false, ...linked })
+  if (due) data.tasks.unshift({ id: id(), text: title, date: due, important: false, done: false, review: true, ...linked })
+  return due
+}
+
 export function fresh(date = day(), reduce = false) {
   const tasks = ['完成电路分析习题', '整理项目设计文档', '阅读 30 分钟', '制定今日计划']
   return {
@@ -199,7 +253,7 @@ export function fresh(date = day(), reduce = false) {
       { id: id(), text: '关于交互设计的一些想法\n把进度映射到场景里的灯光，让变化有迹可循。', date, sample: true },
       { id: id(), text: '本周阅读清单\n电路分析基础、设计中的设计', date, sample: true },
     ],
-    expenses: [], sessions: [], timer: newTimer(25),
+    expenses: [], sessions: [], resources: [], timer: newTimer(25),
     settings: { scene: 0, reduce, dark: false, sound: false }
   }
 }
@@ -233,8 +287,9 @@ export function validate(data) {
   if (!Array.isArray(sessions) || sessions.some(r => !validDate(r?.date) ||
       !duration(r.minutes) || !timestamp(r.until) || !validSource(r.source) ||
       (r.taskId !== undefined && !recordId(r.taskId)))) invalid()
-  const ids = new Set()
-  for (const [list, max] of [['tasks', 100], ['notes', 4000], ['expenses', 100]]) {
+  const ids = new Set(), urls = new Set()
+  for (const [list, max] of [['tasks', 100], ['notes', 4000], ['expenses', 100], ['resources', 120]]) {
+    if (list === 'resources' && data.resources === undefined) continue
     if (!Array.isArray(data[list])) invalid()
     for (const r of data[list]) {
       if (!validDate(r?.date) || typeof r.text !== 'string' || !r.text.trim() || r.text.length > max ||
@@ -242,6 +297,13 @@ export function validate(data) {
           (r.sample !== undefined && !flag(r.sample)) || !validSource(r.source)) invalid()
       if (list === 'tasks' && (!flag(r.done) || !flag(r.important) || (r.review !== undefined && !flag(r.review)))) invalid()
       if (list === 'expenses' && (!categories.includes(r.category) || !validCents(r.cents))) invalid()
+      if (list === 'resources') {
+        if (r.sample || !resourceTypes.includes(r.type) || !flag(r.unread) ||
+            !r.url || resourceLink(r.url) !== r.url || urls.has(r.url) ||
+            !Array.isArray(r.tags) || r.tags.length > 8 || new Set(r.tags).size !== r.tags.length ||
+            r.tags.some(tag => typeof tag !== 'string' || !tag || tag.length > 20 || tagSeparator.test(tag))) invalid()
+        urls.add(r.url)
+      }
       ids.add(r.id)
     }
   }

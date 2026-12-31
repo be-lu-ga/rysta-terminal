@@ -21,7 +21,7 @@ export function frameRibbon(aspect, { turbine, helix, archive }) {
   return { tilt: 0, span: span * (1 + .08 * turning) + clearance, center: 0 }
 }
 
-export const pickupZoom = view => view === 'notes' ? 1.34 : 1.56
+export const pickupZoom = view => view === 'library' ? 1 : view === 'notes' ? 1.34 : 1.56
 
 // The ribbon lives in camera space. Apply the inverse viewpoint before the
 // pickup pose, so raycasts, projected leaders and the reading plane agree.
@@ -43,7 +43,7 @@ export function createLens(camera) {
     const extra = next - 1
     panX.target = limit(dx, -4.75 * extra, 4.75 * extra)
     const axis = view === 'expenses' ? panX.target * Math.tan(.297) : 0
-    const half = (view === 'notes' ? 2.7 : 1.6) * extra
+    const half = (view === 'library' ? 3.25 : view === 'notes' ? 2.7 : 1.6) * extra
     panY.target = limit(dy, axis - half, axis + half)
     scale.target = next
     if (live) {

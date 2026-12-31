@@ -44,6 +44,8 @@ export async function zoomFilters(browser, url) {
     await page.waitForSelector('#world[data-card=closed]')
     await page.click('[data-act=zoom-in]')
     await page.waitForSelector('#world.magnified[data-zoom="1.25"]')
+    await page.waitForSelector('#panel .slip', { state: 'hidden' })
+    assert.ok(await page.locator('#panel-title').isVisible(), 'zoom hid the panel heading')
     await choose('[data-act=filter][data-index="0"]', 10)
     await choose('[data-period=month]', 9)
     await choose('[data-period=day]', 8)
@@ -86,61 +88,50 @@ export async function zoomFilters(browser, url) {
   }
 }
 
-async function checkPeriodDock(page) {
-  const modes = page.locator('#panel .period-modes')
-  const side = await modes.boundingBox()
+async function checkPeriodPosition(page) {
+  const bar = page.locator('#panel .panel-controls')
+  const side = await bar.boundingBox()
   for (const opening of [true, false]) {
-    await modes.evaluate(el => {
+    await bar.evaluate(el => {
       window.periodPath = []
       const row = document.querySelector('.entries > .slip')
       const source = row.getBoundingClientRect()
       const card = document.querySelector('#cassette')
+      const buttons = [...el.querySelectorAll('button:enabled, input')]
       const sample = () => {
         const box = el.getBoundingClientRect()
         const sheet = card.getBoundingClientRect()
         const gap = source.left - sheet.x - sheet.width / 2
         const face = document.querySelector('.transfer-face')?.getBoundingClientRect()
-        window.periodPath.push({ x: box.x, y: box.y, scroll: el.closest('#panel').scrollLeft,
+        window.periodPath.push({ x: box.x, y: box.y, width: box.width, height: box.height, scroll: el.closest('#panel').scrollLeft,
           origin: face?.width ? face.x : null,
           expanding: face && face.width > source.width + 10 && face.width < 470 &&
             face.x < source.x - 20 && Math.abs(face.x - sheet.x) < 2 && Math.abs(face.width - sheet.width) < 2,
-          moved: Math.abs(box.x - source.x),
-          duration: el.getAnimations()[0]?.effect.getTiming().duration,
           beside: face?.width && sheet.width > 60 && sheet.height > 30 && gap > 0 && gap < 130 &&
             Math.abs(sheet.y + sheet.height / 2 - source.y - source.height / 2) < 60,
-          live: el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) })
-        window.periodFrame = setInterval(sample, 16)
+          live: buttons.every(button => {
+            const r = button.getBoundingClientRect()
+            return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+          }) })
       }
       sample()
+      window.periodFrame = setInterval(sample, 16)
     })
     if (opening) await page.locator('.slip > [data-act=extract]').first().press('Enter')
     else await page.keyboard.press('Escape')
     await page.waitForSelector(opening ? '#world.reading[data-card=open]' : '#world[data-card=closed]:not(.reading)')
-    await page.evaluate(() => Promise.all(document.querySelector('.panel-controls').getAnimations({ subtree: true })
-      .map(a => a.finished)))
     const path = await page.evaluate(() => {
       clearInterval(window.periodFrame)
       return window.periodPath
     })
-    const end = await modes.boundingBox()
-    const top = opening ? end : path[0]
-    assert.ok(top.x < side.x - 300 && top.y < side.y)
-    assert.ok(path.some(p => p.duration >= 450 && p.duration <= 550), 'period bar moved too quickly')
+    assert.deepEqual(await bar.boundingBox(), side, 'the date controls left the upper right corner')
+    assert.ok(path.every(p => Object.keys(side).every(key => Math.abs(side[key] - p[key]) < 1)),
+      'the date controls moved during pickup')
+    assert.ok(path.every(p => p.live), 'the date controls were blocked during pickup')
     assert.ok(path.some(p => p.expanding), 'side card never became the reading surface')
-    if (opening) {
-      const jump = path.findIndex((p, i) => i && p.x > path[i - 1].x + 1)
-      assert.equal(jump, -1, `period bar jumped back towards the sidebar: ${path[jump - 1]?.x} → ${path[jump]?.x}`)
-      const firstExpand = path.findIndex(p => p.expanding)
-      assert.ok(firstExpand >= 0 && path[firstExpand].x > top.x + 50,
-        'period bar ran ahead of the side card')
-    }
     if (opening) assert.ok(Math.abs(path.find(p => p.origin !== null).origin - side.x) < 2, 'side card jumped on its first frame')
-    const midway = path.filter(p => p.x > top.x + 50 && p.x < side.x - 100)
-    assert.ok(midway.length && midway.every(p => p.live),
-      `period controls jumped or were clipped moving ${opening ? 'to the top' : 'back to the side'}`)
     assert.ok(path.every(p => !p.scroll), 'the returning row scrolled the period controls sideways')
     if (opening) assert.ok(path.some(p => p.beside), 'the sheet did not unfold beside the visible task')
-    else assert.deepEqual(end, side)
   }
 }
 
@@ -192,7 +183,7 @@ export async function periodMotion(browser, url) {
     assert.equal(await page.textContent('.rotor-time .time-left'), '25:00')
     await page.click('nav a[href="#tasks"]')
     await page.waitForSelector('#world[data-form=mobius][data-fold=done]')
-    await checkPeriodDock(page)
+    await checkPeriodPosition(page)
     // A low but clickable header should not pull the rest of its row into view on pickup.
     await page.setViewportSize({ width: 920, height: 600 })
     const low = page.locator('.slip > [data-act=extract]').nth(3)
@@ -204,7 +195,18 @@ export async function periodMotion(browser, url) {
     const y = await page.locator('#panel').evaluate(el => el.scrollTop)
     await page.mouse.click(header.x + header.width / 2, header.y + header.height / 2)
     await page.waitForSelector('#world.reading')
-    assert.equal(await page.locator('#panel').evaluate(el => el.scrollTop), y, 'pickup scrolled the toolbar before docking')
+    assert.equal(await page.locator('#panel').evaluate(el => el.scrollTop), y, 'pickup scrolled the list')
+    await page.waitForSelector('#world[data-card=open]')
+    assert.ok(await page.locator('#panel h2').evaluate(el => {
+      const title = el.getBoundingClientRect()
+      const period = document.querySelector('#panel .period-modes').getBoundingClientRect()
+      return title.top >= document.querySelector('header').getBoundingClientRect().bottom &&
+        title.bottom <= period.top && Math.abs(title.right - period.right) < 1 &&
+        [...el.querySelectorAll('button')].every(button => {
+          const r = button.getBoundingClientRect()
+          return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+    }), 'scrolled pickup left the heading or its actions behind')
     await page.keyboard.press('Escape')
     await page.waitForSelector('#world[data-card=closed]:not(.reading)')
     await page.setViewportSize({ width: 1440, height: 900 })
@@ -278,6 +280,15 @@ export async function periodChecks(browser, url) {
         assert.equal(await total(), '60 min')
         await step('earlier')
         assert.equal(await total(), '65 min')
+        assert.equal(await page.getAttribute('#world', 'data-focus-running'), 'true')
+        const recap = page.locator('.session [data-act=recap]')
+        assert.equal(await recap.count(), 2, 'earlier sessions lost their recap action while the timer ran')
+        await recap.last().click()
+        assert.match(await page.innerText('.recap-session'), /2026-12-30 · 16:15 结束 · 45 分钟/)
+        await page.check('#editor [name=reviewDays][value="7"]')
+        await page.click('#editor [type=submit]')
+        await page.waitForSelector('#editor', { state: 'hidden' })
+        assert.ok(await recap.last().evaluate(el => el === document.activeElement))
         assert.equal(await page.getAttribute('#world', 'data-focus-running'), 'true')
         await page.click('.rotor-time button')
       } else {

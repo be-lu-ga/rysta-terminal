@@ -39,7 +39,18 @@ function print(ctx, w, h, view, ink, blueprint) {
   ctx.globalAlpha = .23
   ctx.lineWidth = .8
   ctx.beginPath()
-  if (view === 'notes') {
+  if (view === 'library') {
+    for (const [r, tilt, slant] of [[4.65, 1.1, -.34], [3.6, .92, .46]]) {
+      const a = r * Math.min(w / 10.8, h / 6.8)
+      ctx.save()
+      ctx.rotate(slant)
+      ctx.moveTo(a, 0)
+      ctx.ellipse(0, 0, a, a * Math.cos(tilt), 0, 0, tau)
+      ctx.moveTo(-a - 12, 0)
+      ctx.lineTo(a + 12, 0)
+      ctx.restore()
+    }
+  } else if (view === 'notes') {
     ctx.rotate(-.18)
     for (let i = -2; i <= 2; i++) ctx.rect(-radius + 4 * i, -radius * .75 + i * 14, radius * 2, radius * 1.5)
   } else if (view === 'expenses') {
@@ -73,7 +84,6 @@ function print(ctx, w, h, view, ink, blueprint) {
 }
 
 export function createPlate(canvas, ribbon, camera) {
-  const stage = canvas.parentElement
   const paper = document.createElement('canvas'), overlay = document.createElement('canvas')
   const loupe = document.createElement('canvas')
   loupe.className = 'loupe'
@@ -89,10 +99,12 @@ export function createPlate(canvas, ribbon, camera) {
   canvas.after(overlay, loupe)
   const ctx = overlay.getContext('2d')
   let printed, ink, ground, survey, drawn = false
-  function draw(view, w, h, night, reduce, now, visible, probe) {
+  function draw(view, w, h, night, reduce, now, visible, probe, wall) {
+    const stage = canvas.parentElement
     const blueprint = stage.classList.contains('blueprint')
     const ratio = Math.min(2, devicePixelRatio)
-    const key = `${view}:${w}:${h}:${ratio}:${night}:${blueprint}`
+    const rail = wall?.rail || 0, space = h - 2 * (wall?.offset || 0)
+    const key = `${view}:${w}:${h}:${ratio}:${night}:${blueprint}:${space}`
     if (key !== printed) {
       for (const layer of [paper, overlay]) {
         layer.width = w * ratio
@@ -102,7 +114,9 @@ export function createPlate(canvas, ribbon, camera) {
       const style = getComputedStyle(stage)
       ink = style.getPropertyValue('--ink')
       ground = style.getPropertyValue('--paper')
-      print(paper.getContext('2d'), w, h, view, ink, blueprint)
+      const back = paper.getContext('2d')
+      back.translate(rail, 0)
+      print(back, w - 2 * rail, space, view, ink, blueprint)
       printed = key
     }
     if (drawn) ctx.clearRect(0, 0, w, h)
@@ -117,9 +131,17 @@ export function createPlate(canvas, ribbon, camera) {
     if (blueprint) {
       const stride = { tasks: 1, focus: 1, expenses: 3, notes: 6 }[view]
       ctx.beginPath()
-      for (let col = 0; col < stride; col++) {
-        ctx.moveTo(x(col), y(col))
-        for (let i = col + stride; i < poses.length / 16; i += stride) ctx.lineTo(x(i), y(i))
+      function trace(first, end, step) {
+        ctx.moveTo(x(first), y(first))
+        for (let i = first + step; i < end; i += step) ctx.lineTo(x(i), y(i))
+      }
+      if (wall) {
+        trace(0, 132, 1)
+        ctx.closePath()
+        trace(132, poses.length / 16, 1)
+        ctx.closePath()
+      } else for (let col = 0; col < stride; col++) {
+        trace(col, poses.length / 16, stride)
         if (stride === 1) ctx.closePath()
       }
       ctx.globalAlpha = .65
@@ -165,7 +187,7 @@ export function createPlate(canvas, ribbon, camera) {
     if (survey) {
       const { a, b, time } = survey
       const elapsed = Math.max(0, now - time)
-      const radius = Math.min(w, h) * .48 * (reduce ? 1 : Math.min(1, elapsed / 450))
+      const radius = Math.min(w - 2 * rail, space) * .48 * (reduce ? 1 : Math.min(1, elapsed / 450))
       ctx.globalAlpha = reduce ? 1 : Math.min(1, (1700 - elapsed) / 400)
       ctx.beginPath()
       ctx.arc(a, b, radius, 0, tau)
@@ -213,5 +235,6 @@ export function createPlate(canvas, ribbon, camera) {
       glass.rotate(Math.PI / 2)
     }
   }
-  return { draw, point, magnify, scan(a, b) { survey = { a, b, time: performance.now() } } }
+  return { layers: [paper, canvas, overlay, loupe], draw, point, magnify,
+    scan(a, b) { survey = { a, b, time: performance.now() } } }
 }

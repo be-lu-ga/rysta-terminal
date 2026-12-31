@@ -2,6 +2,7 @@ import * as T from 'three'
 import { makeIsland } from './island.js'
 import { frameStation, frameRibbon } from './engine/camera.js'
 import { createRibbon, formFor } from './engine/ribbon.js'
+import { projectReader } from './library-wall.js'
 import { createPlate } from './engine/plate.js'
 import { smooth, Spring } from './vendor/yhmx/kinetics.js'
 
@@ -16,6 +17,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   const camera = new T.OrthographicCamera(-5, 5, 4, -4, .1, 60)
   scene.add(camera)
   const sheet = document.querySelector('#cassette')
+  const specimen = document.querySelector('#specimen')
   const ribbon = createRibbon(camera, sheet)
   const { lens } = ribbon
   const plate = createPlate(canvas, ribbon, camera)
@@ -23,7 +25,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   const scaleLabel = document.querySelector('#magnification')
   const blueprintButton = controls.querySelector('[data-act=blueprint]')
   const loupeButton = controls.querySelector('[data-act=loupe]')
-  const stage = canvas.parentElement
+  let stage = canvas.parentElement
   const reveal = new Spring(0, 3.5, 1)
   let view = 'home', night = false, press, longPress, lastProbe = -1, preview = false
   const sun = new T.DirectionalLight(0xfff2df, 2.366)
@@ -41,10 +43,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   let spin = false, spread = false, index = -1, island, reduce = false, field, active = false
   let rotation = -.18, tilt = .45, zoom = 1, targetZoom = 1, open = 0, running = false
   let width, height, overviewWidth, overviewHeight, gutter, time = 0, ribbonTime = 0, last = 0, requested = false
-  let intro = 0, completedAt = -Infinity
-  const root = document.documentElement
-  const startup = document.querySelector('#startup')
-  let calibration = .58
+  let intro = 0, completedAt = -Infinity, passage, wall
   let yaw = rotation, pitch = tilt
   let taskProgress = 0
   let focusProgress = { remaining: 0, active: false, running: false }
@@ -84,26 +83,6 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     request()
     return true
   }
-  startup.addEventListener('click', skipIntro)
-  // Hand the dial to the real canvas, including the off-centre mobile and side-panel layouts.
-  function launch() {
-    if (intro === 1) {
-      delete root.dataset.boot
-      root.style.removeProperty('--instruments')
-      root.style.removeProperty('--panels')
-      return
-    }
-    if (calibration > 0) return
-    const release = smooth(intro / .46)
-    const box = canvas.getBoundingClientRect()
-    const dx = box.left + box.width / 2 - innerWidth / 2
-    const dy = box.top + box.height / 2 - innerHeight / 2
-    startup.firstElementChild.style.transform = `translate(${dx * release}px, ${dy * release}px) scale(${1 - release * .4})`
-    startup.style.opacity = 1 - release
-    root.dataset.boot = 'release'
-    root.style.setProperty('--instruments', smooth((intro - .27) / .35))
-    root.style.setProperty('--panels', smooth((intro - .52) / .48))
-  }
   function stationFrame(aspect, elapsed, follow) {
     if (!island) {
       island = makeIsland(index, field)
@@ -127,14 +106,42 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   function resize() {
     const ratio = Math.min(window.devicePixelRatio || 1, 1.75)
     const w = canvas.clientWidth, h = canvas.clientHeight
-    overviewWidth = stage.clientWidth
+    overviewWidth = passage || wall ? w : stage.clientWidth
     if (!canvas.dataset.reader) overviewHeight = h
-    gutter = (overviewWidth - w) / 2 - canvas.offsetLeft
+    gutter = passage || wall ? 0 : (overviewWidth - w) / 2 - canvas.offsetLeft
     if (w === width && h === height && ratio === renderer.getPixelRatio()) return
     width = w
     height = h
     renderer.setDrawingBufferSize(w, h, ratio)
   }
+  // The wall and the main stage have different centres. Project the same metal
+  // into viewport space while it travels, then hand it back to the local canvas.
+  function stageFrame(next) {
+    const box = canvas.getBoundingClientRect()
+    const span = next ? frameRibbon(box.width / box.height, {
+      turbine: Number(next === 'focus'), helix: Number(next === 'expenses'), archive: Number(next === 'notes')
+    }).span : camera.right * 2
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, scale: box.width / span }
+  }
+  function endPassage() {
+    if (!passage) return
+    passage = null
+    delete document.body.dataset.indexFold
+    ribbon.root.position.set(0, 0, -16)
+    if (wall) wall.layer.removeAttribute('style')
+    resize()
+  }
+  function finishPassage() {
+    if (!passage) return
+    ribbon.advance(formFor(view), 0, true)
+    endPassage()
+    request()
+  }
+  window.addEventListener('resize', finishPassage)
+  window.addEventListener('scroll', () => {
+    if (passage && scrollY !== passage.scroll) finishPassage()
+  })
+  canvas.addEventListener('webglcontextlost', endPassage)
   function staggerRails() {
     if (reduce || innerWidth <= 900) return
     const { top, bottom } = canvas.getBoundingClientRect()
@@ -180,88 +187,21 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     document.body.append(cover)
   }
   window.addEventListener('resize', clearTransfer)
-  let docking = []
-  let controlSync = null
-  function stopDocking() {
-    controlSync = null
-    for (const motion of docking) motion.cancel()
-    docking = []
-  }
-  window.addEventListener('resize', stopDocking)
-  function dockControls(wide, reading = false) {
-    const bar = panel.querySelector('.panel-controls')
-    const parts = reduce || innerWidth <= 900 ? [] : [...bar.children].filter(el => !el.hidden)
-    const before = parts.map(el => el.getBoundingClientRect())
-    const reversing = docking.some(a => a.playState === 'running')
-    stopDocking()
-    if (wide) {
-      panel.style.setProperty('--controls-height', `${bar.offsetHeight}px`)
-      staggerRails()
-    }
-    return (face = 0) => {
-      if (!parts.length) return
-      const after = parts.map(el => el.getBoundingClientRect())
-      const top = wide ? after : before, side = wide ? before : after
-      // A long list can put the whole bar far above the viewport. Tuck it behind the header.
-      const hidden = panel.getBoundingClientRect().top - side.at(-1).bottom
-      if (hidden > 0) for (const box of side) box.y += hidden
-      const openingReading = wide && reading && !reversing
-      const timing = {
-        duration: reversing ? 360 : openingReading ? 500 : !wide && reading ? 480 : 600,
-        delay: 0,
-        fill: 'backwards',
-        easing: 'cubic-bezier(.35,0,.28,1)'
-      }
-      // Keep the scrollport in place while the live controls travel outside its clip.
-      const height = `${bar.getBoundingClientRect().height}px`
-      const motions = []
-      motions.push(bar.animate({ height: [height, height] }, timing))
-      const frame = ({ x, y, width, height }) => ({
-        position: 'fixed', left: '0px', top: '0px', width: `${width}px`, height: `${height}px`,
-        transform: `translate(${x}px, ${y}px)`
-      })
-      const offset = Math.min(64, innerWidth - top.at(-1).right - 4)
-      parts.forEach((el, i) => {
-        const frames = [frame(before[i]), frame(after[i])]
-        // Spread the columns before raising the lower rows so labels never cross.
-        if (!reversing) frames.splice(1, 0, {
-          ...frame(top[i]), offset: wide ? .68 : .32,
-          transform: `translate(${top[i].x + offset}px, ${top[i].y + side[i].y - side[0].y + 6}px)`
-        })
-        motions.push(el.animate(frames, timing))
-      })
-      docking.push(...motions)
-      if (!openingReading) return
-      // Pickup is advanced by the render clock; follow its face instead of wall time.
-      for (const motion of motions) motion.pause()
-      const sync = face => {
-        for (const motion of motions) {
-          if (face >= 1) motion.finish()
-          else motion.currentTime = face * timing.duration
-        }
-        if (face >= 1) controlSync = null
-      }
-      controlSync = sync
-      sync(face)
-    }
-  }
   function render(now) {
     requested = false
-    if (!active || index < 0 || !width || !height || document.hidden || gl.isContextLost()) return
+    if (!active || index < 0 || !width || !height || document.hidden || specimen.open || gl.isContextLost()) return
     const elapsed = clamp((now - last) / 1000, 0, .09)
     const interval = canvas.dataset.card === 'moving' || lens.moving || reveal.moving || ribbon.switching ? 1 / 70 : 1 / 34
     if (!reduce && elapsed < interval && !touches.size && intro === 1 && canvas.dataset.fold !== 'moving') return request()
     const firstFrame = !last
     if (reduce) intro = 1
-    else if (!firstFrame && intro < 1) {
-      if (root.dataset.boot && calibration > 0) calibration -= elapsed
-      else intro = Math.min(1, intro + elapsed / .92)
-    }
+    else if (!firstFrame && intro < 1) intro = Math.min(1, intro + elapsed / .92)
     last = now
     const follow = reduce ? 1 : 1 - Math.exp(-elapsed * 9)
     const home = view === 'home'
     const form = formFor(view)
     const weights = home ? null : ribbon.advance(form, elapsed, reduce || firstFrame)
+    if (passage && ribbon.foldProgress === 1) endPassage()
     const reading = ribbon.advancePickup(elapsed, reduce)
     // A hover preview keeps its trigger. A pinned sheet owns the gutters until the fin docks.
     const pinned = !preview && reading.slot >= 0
@@ -270,13 +210,9 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const progress = reduce ? reveal.snap() : reveal.step(elapsed)
     const magnified = lens.target > 1 || (canvas.classList.contains('magnified') && progress > .015)
     const readingWide = pinned && !magnified
-    let moveControls
     if (canvas.classList.contains('magnified') !== magnified || canvas.classList.contains('reading') !== readingWide ||
       (canvas.dataset.reader || '') !== reader) {
-      const wide = magnified || readingWide
-      if (wide !== canvas.matches('.magnified, .reading')) {
-        moveControls = dockControls(wide, readingWide || canvas.classList.contains('reading'))
-      }
+      if (!wall && (magnified || readingWide) && !canvas.matches('.magnified, .reading')) staggerRails()
       canvas.classList.toggle('magnified', magnified)
       canvas.classList.toggle('reading', readingWide)
       if (reader) canvas.dataset.reader = reader
@@ -295,7 +231,24 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     if (canvas.dataset.dial !== String(dial)) canvas.dataset.dial = String(dial)
     // Reclaim the gutters without applying a second zoom when the canvas widens.
     const { span, center } = pose
-    const half = span / 2 * width / modelWidth
+    let half = wall ? width / (2 * wall.scale) : span / 2 * width / modelWidth
+    if (passage) {
+      const { from, to, frame } = passage
+      const t = ribbon.foldProgress
+      frame.x = T.MathUtils.lerp(from.x, to.x, t)
+      frame.y = T.MathUtils.lerp(from.y, to.y, t)
+      // Long strips swing beyond both silhouettes halfway through the turn.
+      frame.scale = T.MathUtils.lerp(from.scale, to.scale, t) * (1 - .32 * t * (1 - t))
+      half = width / (2 * frame.scale)
+      ribbon.root.position.set((frame.x - width / 2) / frame.scale, (height / 2 - frame.y) / frame.scale, -16)
+      if (wall) {
+        const style = wall.layer.style
+        style.visibility = 'visible'
+        style.opacity = smooth((t - .58) / .2)
+        // Only the reader travels with the metal. The title index fades in at its final position.
+        style.setProperty('--passage', `translate(${frame.x - to.x}px, ${frame.y - to.y}px) scale(${frame.scale / wall.scale})`)
+      }
+    }
     Object.assign(camera, { left: -half, right: half, top: half * height / width, bottom: -half * height / width })
     camera.position.set(0, center + 16 * Math.sin(pose.tilt), 16 * Math.cos(pose.tilt))
     camera.lookAt(0, center, 0)
@@ -314,8 +267,12 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       const approach = preview ? 0 : readingWide && width > overviewWidth ? progress : 1
       const pressed = !press?.survey && press?.plate?.row >= 0 ? press.plate.slot : -1
       const { phase, moving, settled, card, probe } = ribbon.update({ time: ribbonTime, dt: elapsed, reduce,
-        width, height, night, focus, intro, weights, shift, reading, approach, pressed, pinned, transfer,
+        width, height, night, focus, intro, weights, shift, reading, approach, pressed, pinned, transfer, wall, outgoingSlot: passage?.outgoingSlot,
         reader: reader && { cardX, cardY, modelWidth, modelHeight } })
+      if (wall) {
+        projectReader(wall, ribbon.poses)
+        if (wall.reader && stage.classList.contains('inspecting')) loupeButton.click()
+      }
       if (transfer) {
         const { cover, x, y, center, width: w, height: h } = transfer
         const t = reading.face
@@ -332,8 +289,6 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       if (canvas.dataset.fold !== fold) canvas.dataset.fold = fold
       if (canvas.dataset.card !== card) canvas.dataset.card = card
       if (card !== 'moving' || !reading.print) readyToRead(card)
-      if (moveControls) moveControls(reading.face)
-      controlSync?.(reading.face)
       const scale = lens.scale.toFixed(2)
       if (canvas.dataset.zoom !== scale) {
         canvas.dataset.zoom = scale
@@ -342,16 +297,16 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       const visible = intro === 1 && settled && card === 'closed'
       if (probe >= 0) lastProbe = probe
       if (controls.hidden !== !visible) controls.hidden = !visible
-      const scanning = plate.draw(view, width, height, night, reduce, now, visible, probe)
-      projectRows(visible ? ribbon.anchor : null)
+      const scanning = !passage && plate.draw(view, width, height, night, reduce, now, visible, probe, wall)
+      projectRows(visible && !wall ? ribbon.anchor : null)
       if (canvas.dataset.phase !== phase) canvas.dataset.phase = phase
       const standby = view === 'focus' && phase !== 'running' && phase !== 'finished'
       if (settled && intro === 1 && !moving && (standby || card === 'open')) animate = false
+      if (wall) animate = !settled || moving
       if (reveal.moving || (scanning && !reduce)) animate = true
     }
     renderer.render(scene, camera)
-    plate.magnify(width, height, !controls.hidden && stage.classList.contains('inspecting'))
-    if (root.dataset.boot) launch()
+    plate.magnify(width, height, !passage && !controls.hidden && stage.classList.contains('inspecting'))
     if (firstFrame || intro < 1 || canvas.dataset.intro !== 'done') {
       canvas.dataset.intro = intro < 1 ? 'assembling' : 'done'
       canvas.style.opacity = intro < 1 ? smooth(intro / .42) : ''
@@ -371,6 +326,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     request()
   }).observe(canvas)
   window.addEventListener('resize', request)
+  specimen.addEventListener('close', request)
   document.addEventListener('visibilitychange', () => document.hidden ? cancelGesture() : request())
   window.addEventListener('blur', cancelGesture)
   canvas.addEventListener('webglcontextlost', cancelGesture)
@@ -379,9 +335,14 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const r = canvas.getBoundingClientRect()
     return [(x - r.x) / r.width * 2 - 1, 1 - (y - r.y) / r.height * 2]
   }
+  function zoomPoint(x, y) {
+    const [u, v] = position(x, y)
+    return [u, wall ? v - 2 * wall.offset / height : v]
+  }
   let pickX = 0, pickY = 0
   function hit(e) {
     if (view === 'home' || canvas.dataset.fold !== 'done' || canvas.dataset.intro !== 'done' || !canvas.dataset.ready) return null
+    if (wall) return wall.hit(e)
     if (e.type === 'pointermove' && canvas.dataset.card === 'moving') return null
     const [x, y] = position(e.clientX, e.clientY)
     // A rising plate can expose a different record under a nearly stationary pointer.
@@ -440,7 +401,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         y = v * height
       }
     }
-    plate.scan(x ?? width / 2, y ?? height / 2)
+    plate.scan(x ?? width / 2, y ?? height / 2 - (wall?.offset || 0))
     request()
     if (reduce) setTimeout(request, 1720)
   }
@@ -465,14 +426,14 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     const [a, b] = touches.values()
     return {
       gap: Math.max(8, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)),
-      center: position((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
+      center: zoomPoint((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2)
     }
   }
   canvas.addEventListener('pointermove', e => {
     if (inspectAt(e) || press?.survey) return
     const old = touches.get(e.pointerId)
     if (!old) {
-      if (e.pointerType !== 'mouse') return
+      if (wall || e.pointerType !== 'mouse') return
       const over = hit(e)
       if (view === 'focus') {
         hoverRotor(over?.slot ?? -1)
@@ -514,7 +475,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     clearTimeout(longPress)
     if (press && !press.survey && press.start.pointerId === e.pointerId &&
         Math.hypot(e.clientX - press.start.clientX, e.clientY - press.start.clientY) <= 6) {
-      onPick(press.plate)
+      if (wall) wall.pick(press.plate)
+      else onPick(press.plate)
     }
     press = null
   })
@@ -548,7 +510,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       if (window.innerWidth <= 900 && lens.target === 1 && e.deltaY > 0) return
       e.preventDefault()
       const pixels = e.deltaY * (e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? height : 1)
-      zoomBy(Math.exp(-clamp(pixels, -180, 180) * .0022), ...position(e.clientX, e.clientY))
+      zoomBy(Math.exp(-clamp(pixels, -180, 180) * .0022), ...zoomPoint(e.clientX, e.clientY))
       return
     }
     if (view !== 'home' || window.innerWidth <= 900) return
@@ -583,7 +545,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       previous.remaining !== focusProgress.remaining)) request()
   }
   return {
-    skipIntro, zoomBy,
+    skipIntro, zoomBy, request,
     survey() {
       if (stage.classList.contains('inspecting')) this.loupe()
       survey()
@@ -593,7 +555,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       press = null
       const enabled = stage.classList.toggle('inspecting')
       loupeButton.setAttribute('aria-pressed', enabled)
-      plate.point(.5, .5)
+      plate.point(.5, .5 - (wall?.offset || 0) / height)
       request()
     },
     blueprint() {
@@ -610,7 +572,6 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     },
     setRows(rows, filter, transition, activity) {
       clearTransfer()
-      stopDocking()
       press = null
       hoverRotor(-1)
       ribbon.setRows(rows, view, filter, transition, activity)
@@ -624,6 +585,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       // Start the return at the action time, even after a pause in rendering.
       if (canvas.dataset.card === 'open') last = performance.now()
       if (row >= 0) {
+        finishPassage()
         skipIntro()
         preview = hovering
       }
@@ -651,16 +613,23 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     },
     hover(row) { ribbon.hover(row); request() },
     pull(value) { ribbon.pull(value); request() },
-    setView(next) {
-      if (view !== next) {
+    indexOrigin(toIndex) {
+      if (passage) return passage.frame
+      if ((toIndex || wall) && active && width && canvas.dataset.ready) return stageFrame()
+    },
+    setView(next, origin, libraryWall) {
+      const outgoingSlot = wall?.cell?.slot ?? passage?.outgoingSlot
+      const previous = wall
+      endPassage()
+      wall = libraryWall?.attach(plate.layers, controls)
+      if (view !== next || previous !== wall) {
         clearTransfer()
-        stopDocking()
         hoverRotor(-1)
         lastProbe = -1
         clearTimeout(longPress)
         press = null
         touches.clear()
-        const stationChange = next === 'home' || view === 'home'
+        const stationChange = !origin && (next === 'home' || view === 'home' || view === 'library' || next === 'library')
         ribbon.reset(stationChange)
         reveal.snap(0)
         delete canvas.dataset.card
@@ -669,13 +638,15 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
           delete canvas.dataset.form
           delete canvas.dataset.fold
           canvas.style.opacity = ''
-          intro = reduce || next === 'home' ? 1 : 0
+          intro = reduce || next === 'home' || wall ? 1 : 0
           if (next !== 'home') ribbon.advance(formFor(next), 0, true)
         } else skipIntro()
         pins.hidden = true
         renderer.shadowMap.enabled = next === 'home'
         controls.hidden = true
         if (stage.classList.contains('inspecting')) this.loupe()
+        stage = canvas.parentElement
+        stage.classList.toggle('blueprint', blueprintButton.getAttribute('aria-pressed') === 'true')
         plate.point(.5, .5)
         controls.classList.toggle('fixed', next === 'focus')
         controls.querySelector('[data-act=zoom-in]').disabled = false
@@ -689,6 +660,25 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       }
       view = next
       active = next !== 'home'
+      if (wall) {
+        ribbon.setRows([], next)
+        wall.hit = e => {
+          if (passage || !wall.records.length) return
+          const hit = ribbon.hit(...position(e.clientX, e.clientY))
+          const row = hit && wall.bands?.rows[hit.slot]
+          if (row >= 0 && hit) return { slot: hit.slot, row }
+        }
+      }
+      if (origin) {
+        const to = wall ? libraryWall.frame() : stageFrame(next)
+        passage = { from: origin, to, frame: { ...origin }, scroll: scrollY, outgoingSlot }
+        if (wall) wall.layer.style.visibility = 'hidden'
+        document.body.dataset.indexFold = next
+        canvas.dataset.fold = 'moving'
+        canvas.style.opacity = ''
+        last = performance.now()
+      }
+      if (active) resize()
       request()
     },
     toggle(action) {

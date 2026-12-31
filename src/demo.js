@@ -50,5 +50,24 @@ export function demoData(date, reduce) {
     note(2, '错题本 · 节点电压法\n先标参考节点和电流方向，列完方程再代入数值。'),
     note(3, '实验台整理\n跳线按长度收好。常用电阻单独放一格，盒盖内侧贴色环表。'),
     note(5, '周末散步路线\n从图书馆出发，沿操场走两圈，再去食堂。'))
+  const resource = (days, type, text, url, tags, unread) => ({ id: id(), date: ago(days), type, text, url, tags, unread })
+  data.resources = [
+    resource(0, '视频', '傅里叶变换 · 从波形到频谱', 'https://www.3blue1brown.com/lessons/fourier-transforms/', ['信号处理', '3Blue1Brown'], true),
+    resource(0, '工具', 'CircuitLab · 电路绘制与仿真', 'https://www.circuitlab.com/editor/', ['电路', '仿真'], false),
+    resource(0, '网站', 'STM32F103C8 · 芯片手册与开发资料', 'https://www.st.com/en/microcontrollers-microprocessors/stm32f103c8.html', ['STM32', '嵌入式'], true),
+    resource(0, '视频', '信号与系统 · MIT 公开课', 'https://ocw.mit.edu/courses/res-6-007-signals-and-systems-spring-2011/video_galleries/video-lectures/', ['信号处理', '公开课'], true),
+    resource(1, '工具', 'Wokwi · 单片机在线仿真', 'https://wokwi.com/', ['嵌入式', '仿真'], false),
+    resource(1, '论文', 'Attention Is All You Need', 'https://arxiv.org/abs/1706.03762', ['深度学习', 'Transformer'], true),
+    resource(2, '视频', '线性代数的本质 · 向量', 'https://www.3blue1brown.com/lessons/vectors/', ['线性代数', '3Blue1Brown'], false),
+    resource(3, '工具', 'GeoGebra · 三维绘图', 'https://www.geogebra.org/3d', ['线性代数', '可视化'], false),
+    resource(4, '网站', 'MDN · JavaScript 开发文档', 'https://developer.mozilla.org/zh-CN/docs/Web/JavaScript', ['前端', 'JavaScript'], false),
+    resource(5, '论文', 'Deep Residual Learning for Image Recognition', 'https://arxiv.org/abs/1512.03385', ['深度学习', '计算机视觉'], true),
+    resource(6, '网站', 'KiCad · 原理图与 PCB 设计手册', 'https://docs.kicad.org/', ['电路', 'PCB'], true),
+    resource(6, '视频', '微积分的本质 · 从圆的面积说起', 'https://www.3blue1brown.com/lessons/essence-of-calculus/', ['微积分', '3Blue1Brown'], false),
+    resource(7, '论文', 'Adam: A Method for Stochastic Optimization', 'https://arxiv.org/abs/1412.6980', ['深度学习', '优化'], false),
+    resource(8, '工具', 'Desmos · 函数图像与参数滑块', 'https://www.desmos.com/calculator', ['微积分', '可视化'], false),
+    resource(9, '论文', 'Vision Transformer · 图像分块与识别', 'https://arxiv.org/abs/2010.11929', ['计算机视觉', 'Transformer'], true),
+    resource(10, '网站', 'Arduino · 开发板与编程参考', 'https://docs.arduino.cc/', ['嵌入式', 'Arduino'], true)
+  ]
   return data
 }

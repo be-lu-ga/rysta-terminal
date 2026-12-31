@@ -5,16 +5,16 @@ import {
   Check, X, ArrowRight, Trash2, Download, Upload, Search, Pencil, Info, Flag,
   CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
-  ChartNoAxesCombined, Github, RefreshCw
+  ChartNoAxesCombined, Github, RefreshCw, Library
 } from 'lucide'
-import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewSummary, sessionMinutes, studyResume, dailyActions, timeLeft } from './data.js'
+import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, studyResume, dailyActions, timeLeft, resourceTypes } from './data.js'
 
 const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, Maximize, Minimize,
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
   ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
   Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
-  ChartNoAxesCombined, Github, RefreshCw }
+  ChartNoAxesCombined, Github, RefreshCw, Library }
 const itemIcon = ['Coffee', 'Car', 'BookOpen', 'ShoppingBag', 'Gamepad2', 'Ellipsis']
 export const labels = { tasks: '任务', notes: '随记', expenses: '支出', focus: '专注' }
 const symbols = { tasks: 'ListChecks', notes: 'NotebookPen', expenses: 'Wallet', focus: 'Timer' }
@@ -210,18 +210,21 @@ function dailyValues(records, range, value, overviewDays) {
   const length = range.unit === 'month' ? Number(range.end.slice(-2)) : range.start ? 7 : overviewDays
   return Array.from({ length }, (_, i) => totals.get(shiftPeriod('day', start, i)) || 0)
 }
-function studyStrip(data, date, overview) {
+function studyStrip(study, date, state) {
   const strip = $('#home-study')
-  const study = overview && studyResume(data, date)
   strip.hidden = !study
   if (!study) return strip.replaceChildren()
   const { source, task, note, session, active } = study
-  const title = task?.text || sourceTitle(source)
-  const status = active ? (data.timer.until ? '专注中' : '已暂停') :
+  const label = active ? '当前专注' : '接着学'
+  strip.setAttribute('aria-label', label)
+  strip.classList.toggle('focusing', !!active)
+  const title = task?.text || (source ? sourceTitle(source) : '独立专注')
+  const status = active ? `${state} · <span class="time-left"></span>` :
     session ? `上次 ${monthDay(session.date)} · ${session.minutes} 分钟` : task ? (task.date === date ? '今日待办' : '逾期待办') : '最近随记'
-  const action = task ? `<button class="primary" data-act="focus-task" data-id="${task.id}">${icon('Timer')}${active ? '返回' : '开始'}专注</button>` :
+  const action = active ? `<a class="primary" href="#focus">${icon('Timer')}返回专注</a>` :
+    task ? `<button class="primary" data-act="focus-task" data-id="${task.id}">${icon('Timer')}开始专注</button>` :
     `<button class="primary" data-act="add" data-kind="tasks" data-source="${esc(source)}">${icon('Plus')}新建任务</button>`
-  strip.innerHTML = `<div class="study-label">${icon('BookOpen')}接着学<small>${status}</small></div>
+  strip.innerHTML = `<div class="study-label">${icon(active ? 'Timer' : 'BookOpen')}${label}<small>${status}</small></div>
     <div class="study-copy"><strong title="${esc(title)}">${esc(title)}</strong>
       ${note ? `<button data-act="edit" data-kind="notes" data-id="${note.id}">上次记录 · ${esc(note.text.replace(/\s+/g, ' '))}</button>` : ''}</div>
     <div class="study-actions">${sourceLink(source)}${action}</div>`
@@ -230,9 +233,10 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
   const overview = range.unit === 'overview'
   const title = periodTitle(range, date)
   const { tasks, notes, done, expenses, total, sessions, minutes } = summary
-  const nextTask = tasks.find(task => !task.done)
+  const nextTask = tasks.find(task => !task.done && task.important) || tasks.find(task => !task.done)
   const focusTask = data.timer.taskId && data.tasks.find(row => row.id === data.timer.taskId)
   const focusState = retry ? '尚未归档' : running ? '进行中' : active ? '已暂停' : '待开始'
+  const showTimer = active && (!overview || retry)
   const percent = tasks.length ? Math.round(100 * done / tasks.length) : 0
   plot('tasks', `已完成 ${done} / ${tasks.length}`, `<svg viewBox="0 0 64 64" aria-hidden="true">
     <circle cx="32" cy="32" r="30" pathLength="36" stroke-dasharray=".22 .78"/>
@@ -253,24 +257,24 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
   plot('notes', daily ? `当日随记 ${notes.length} 篇` :
     `${overview ? '近 28 天' : '逐日'}随记（篇）：${density.join(' / ')}`,
     bars(density, (n, i) => daily ? `当日随记 · ${notes.length} 篇` : `${dayLabel(i, density.length)} · ${n} 篇`), start)
-  const outstanding = tasks.length - done
   periodControls($('.home-dashboard'), 'home', range, date)
-  studyStrip(data, date, overview)
+  const study = overview && (active && !focusTask?.source ? { task: focusTask, active } : studyResume(data, date))
+  studyStrip(study, date, focusState)
   $('#workspace-title').textContent = `${title}工作台`
   $('.home-card-tasks small').textContent = `${title}任务`
   $('#task-heading').textContent = overview ? '今日行动' : `${title}任务`
-  $('.home-card-focus small').textContent = active ? '返回专注' : `${title}专注`
+  $('.home-card-focus small').textContent = showTimer ? '返回专注' : `${title}专注`
   $('.home-card-ledger small').textContent = overview ? '本月支出' : `${title}支出`
   $('.home-card-notes small').textContent = overview ? '随记档案' : `${title}随记`
   $('#note-heading').textContent = overview ? '最近随记' : `${title}随记`
-  $('#home-brief').textContent = `${outstanding} 项待办 · ${sessions.length} 轮专注 · ${minutes} 分钟`
   $('#home-task-count').innerHTML = `${done} <span>/ ${tasks.length}</span>`
-  $('#home-task-state').textContent = nextTask ? '待办' : done ? '已完成' : '暂无任务'
+  $('#home-task-state').textContent = nextTask ? '下一项' : done ? '已完成' : '暂无任务'
   $('#home-task-next').textContent = nextTask?.text || ''
   $('#home-focus-minutes').innerHTML = `${pad(minutes)} <span>MIN</span>`
-  $('#home-focus-state').textContent = active ? focusState : `${sessions.length} 轮`
+  $('#home-focus-state').textContent = showTimer ? focusState : `${sessions.length} 轮`
   const longest = sessions.reduce((max, s) => Math.max(max, s.minutes), 0)
-  $('#home-focus-task').textContent = active ? focusTask?.text || '独立专注' : longest ? `最长 ${longest} 分钟` : focusState
+  $('#home-focus-task').textContent = showTimer ? focusTask?.text || '独立专注' :
+    longest ? `最长 ${longest} 分钟` : active ? '本轮未计入' : focusState
   $('#home-expense-total').textContent = money(total)
   $('#home-expense-month').textContent = `${expenses.length} 笔`
   const top = Math.max(...spending)
@@ -298,10 +302,18 @@ export function dashboard(data, date, state, range, list) {
   const progress = tasks.length ? done / tasks.length : 0
   const overview = range.unit === 'overview'
   const tabs = $('#action-tabs')
+  const today = $('#home-brief [data-list=today]')
+  const overdue = $('#home-brief [data-list=overdue]')
+  const period = $('#home-brief > span')
+  today.hidden = !overview
+  period.hidden = overview
   tabs.hidden = !overview
   $('.tasks .progress').hidden = overview
   if (overview) {
     const groups = dailyActions(data, date)
+    today.querySelector('span').textContent = groups.today.length ? `今日待办 ${groups.today.length} 项` : '今日已清空'
+    overdue.hidden = !groups.overdue.length
+    overdue.querySelector('span').textContent = `逾期 ${groups.overdue.length} 项`
     $('#count').textContent = `剩 ${groups.today.length + groups.overdue.length} 项`
     for (const tab of tabs.children) {
       const key = tab.dataset.list
@@ -312,6 +324,8 @@ export function dashboard(data, date, state, range, list) {
     $('#tasks').innerHTML = groups[list].map(r => taskRow(r, list !== 'today')).join('') || empty(hint[list])
   } else {
     const dated = range.unit === 'week' || range.unit === 'month'
+    overdue.hidden = true
+    period.textContent = `${tasks.length - done} 项待办 · ${summary.sessions.length} 轮专注 · ${summary.minutes} 分钟`
     $('#count').innerHTML = `<b>${done}</b> / ${tasks.length}`
     $('.tasks .progress div').style.width = `${progress * 100}%`
     $('#tasks').innerHTML = tasks.slice(0, 4).map(r => taskRow(r, dated)).join('') || empty('暂无任务')
@@ -399,8 +413,8 @@ export function panelShell(kind, filters) {
   }[kind]
   const title = { expenses: '消费账本', tasks: '任务清单', notes: '记录档案', focus: '专注档案' }[kind]
   const budget = kind === 'expenses' ? tool('budget', '设置月预算', 'SlidersHorizontal') : ''
-  return `<h2>${icon(symbols[kind])}<span id="panel-title">${title}</span>${budget}${add}${close}</h2>
-    <div class="panel-controls">
+  return `<div class="panel-controls">
+      <h2>${icon(symbols[kind])}<span id="panel-title">${title}</span>${budget}${add}${close}</h2>
       <div class="period-modes" role="group" aria-label="记录周期"></div>
       <div class="period-nav"></div>${filter}
     </div><div class="entries"></div>`
@@ -447,7 +461,7 @@ function paperFields(row) {
       <span><small>FORMAT</small><b>文字记录</b></span>`
   }
 }
-export function cassette(rows, index, preview = false) {
+export function cassette(rows, index, preview = false, archive = false) {
   const { kind, text, date, id, detail } = rows[index]
   const edit = kind === 'sessions' || preview ? '' : tool('edit', '编辑记录', 'Pencil', `data-kind="${kind}" data-id="${id}"`)
   const title = text.split('\n', 1)[0]
@@ -459,7 +473,8 @@ export function cassette(rows, index, preview = false) {
     <div class="paper-head"><span class="paper-code">${pad(index + 1)}</span>
       <span class="paper-kind">${icon(symbols[kind] ?? 'Timer')}<span>${labels[kind] ?? '专注'}</span></span>
       <span class="paper-state"><i aria-hidden="true"></i>${profile.stateText}</span><span class="paper-series">${profile.caption}</span>
-      <time>${date}</time>${edit}${preview ? '' : tool('eject', '收回卡片', 'X')}</div>
+      <time>${date}</time>${archive && !preview ? `<button type="button" data-act="inspect-file" aria-haspopup="dialog"
+        aria-label="三维检视与拆解">${icon('Layers')}<span>拆解</span></button>` : ''}${edit}${preview ? '' : tool('eject', '收回卡片', 'X')}</div>
     <div class="paper-text" tabindex="0">
       <div class="paper-copy"><div class="paper-overline"><small class="paper-kicker">${profile.caption}</small><span class="paper-stamp">${profile.stamp}</span></div>
         <span class="paper-title">${esc(title)}</span><span class="paper-body">${esc(text.slice(title.length))}</span>
@@ -521,15 +536,19 @@ export function entries(data, date, kind, filters, rows, phase, range, ledger) {
   const context = task || source ? `<div class="focus-context"><div><span>${recent ? '上次任务' : '当前任务'}</span>
     <strong>${esc(task?.text || sourceTitle(source))}</strong>${sourceLink(source)}</div>
     ${task ? `<button class="return-task" data-act="return-task" data-id="${task.id}">${icon('ChevronLeft')}返回任务</button>` : ''}</div>` : ''
-  const sessions = history.map(s => {
+  const sessions = history.map((s, i) => {
     const linked = tasks.get(s.taskId)
-    return `<div class="session"><time>${s.date} / ${new Date(s.until).toTimeString().slice(0, 5)}</time>
-      <span>${esc(linked?.text || '独立专注')}</span><strong>${s.minutes} 分钟</strong>${sourceLink(s.source || linked?.source)}</div>`
+    const stamp = `${s.date} / ${new Date(s.until).toTimeString().slice(0, 5)}`
+    return `<div class="session"><time>${stamp}</time><strong>${s.minutes} 分钟</strong>
+      <span>${esc(linked?.text || '独立专注')}</span>
+      <button class="write-note" data-act="recap" data-index="${i}" data-id="${s.until}"
+        aria-label="写小结 · 安排复习（${stamp}）">${icon('NotebookPen')}写小结</button>
+      ${sourceLink(s.source || linked?.source)}</div>`
   }).join('')
   return `${context}<div class="focus-panel-status"><span>当前节奏</span><strong>${phase}</strong></div>
     <div class="focus-panel-setting"><span>本轮时长</span><strong>${data.timer.minutes} MIN</strong></div>
     <div class="total"><span>${periodTitle(range, date)}专注 · ${history.length} 轮</span><strong>${minutes} min</strong></div>
-    <h3>已完成的专注</h3>${recent ? `<button class="write-note" data-act="add" data-kind="notes" data-source="${esc(source || '')}">${icon('NotebookPen')}写随记</button>` : ''}
+    <h3>已完成的专注</h3>
     ${sessions || empty('暂无完成记录')}`
 }
 export function conflictMessage(row) {
@@ -545,7 +564,9 @@ function taskFlags(row) {
   return `<div class="pair">
     <label class="switch">${icon('Flag')}标为重要<input type="checkbox" name="important" ${row?.important ? 'checked' : ''}></label>
     <label class="switch">${icon('BookOpen')}待复习<input type="checkbox" name="review" ${row?.review ? 'checked' : ''}></label>
-  </div>`
+  </div>${row?.done ? '' : `<div class="review-options review-shortcuts" role="group" aria-label="从今天起设置复习日期">
+    ${reviewIntervals.map(n => `<button type="button" data-act="review-date" data-days="${n}">${n} 天后</button>`).join('')}
+  </div>`}`
 }
 function knowledgeField(source = '') {
   return `<div class="knowledge-field">
@@ -556,13 +577,67 @@ function knowledgeField(source = '') {
     <small id="knowledge-error" role="alert" hidden>请粘贴 https://rysta.pages.dev/ 下的文章或章节链接。</small>
   </div>`
 }
-export function editForm(kind, date, row) {
+export function recapForm(date, session, task) {
+  const source = session.source || task?.source
+  const title = task?.text || (source ? sourceTitle(source) : '')
+  const time = new Date(session.until).toTimeString().slice(0, 5)
+  return `${heading('NotebookPen', '专注小结')}
+    <form class="study-form recap" data-kind="recap" data-id="">
+      <div class="recap-session">
+        <span>${session.date} · ${time} 结束 · ${session.minutes} 分钟</span>
+        <strong>${esc(title || '独立专注')}</strong>
+        ${task && !task.done ? `<label class="switch">完成这项任务<input type="checkbox" name="complete"></label>` :
+          task ? '<span>任务已完成</span>' : ''}
+      </div>
+      <div class="recap-note">
+        <label for="recap-text">随记（选填）</label>
+        <input name="date" type="date" aria-label="随记日期" min="0001-01-01" max="9999-12-31" value="${date}">
+        <textarea id="recap-text" name="text" rows="2" maxlength="4000" autofocus placeholder="学到了什么？还有哪里没想通？"></textarea>
+      </div>
+      <div class="recap-review">
+        <div class="review-caption"><span id="review-title">下次复习</span><output name="reviewDate">从今天起</output></div>
+        <div class="review-options" role="radiogroup" aria-labelledby="review-title">
+          ${[0, ...reviewIntervals].map(n => `<label>
+            <input type="radio" name="reviewDays" value="${n}" ${n ? '' : 'checked'}>${n ? `${n} 天` : '不安排'}
+          </label>`).join('')}
+        </div>
+        <label hidden>复习内容<input name="reviewText" maxlength="100" disabled placeholder="给复习任务起个名字" value="${esc(title.slice(0, 100))}"></label>
+      </div>
+      ${knowledgeField(source)}
+      <label>明天接着做（选填）<input name="nextTask" maxlength="100" placeholder="另建一项明日待办"></label>
+      <div class="actions"><button type="button" data-act="close">取消</button>
+        <button class="primary" type="submit">${icon('Check')}保存小结</button></div>
+    </form>`
+}
+export function editForm(kind, date, row, study) {
   const text = esc(row?.text || '')
   const value = row?.date || date
   const expense = kind === 'expenses'
+  const targets = study?.targets
   const del = row?.id ? tool('delete', '删除', 'Trash2') : ''
-  return `${heading(symbols[kind], (row?.id ? '编辑' : '新建') + labels[kind])}
-    <form data-kind="${kind}" data-id="${row?.id || ''}">
+  if (kind === 'resources') return `${heading('Library', row ? '编辑收藏' : '新增收藏')}
+    <form data-kind="resources" data-id="${row?.id || ''}">
+      <label>标题<input name="text" maxlength="120" required autofocus value="${text}"></label>
+      <label>链接<input name="url" inputmode="url" autocomplete="off" spellcheck="false" required
+        placeholder="https://" value="${esc(row?.url || '')}" aria-describedby="url-error">
+        <small id="url-error" role="alert" hidden></small></label>
+      <div class="pair">
+        <label>类型<select name="type">${resourceTypes.map(t => `<option ${row?.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="switch">待读<input type="checkbox" name="unread" ${row && !row.unread ? '' : 'checked'}></label>
+      </div>
+      <label>标签（选填）<input name="tags" placeholder="空格或逗号分隔，最多 8 个"
+        value="${esc(row?.tags.join(' ') || '')}" aria-describedby="tags-error">
+        <small id="tags-error" role="alert" hidden></small></label>
+      <div class="actions">${del}<button class="primary" type="submit">${icon('Check')}保存</button></div>
+    </form>`
+  return `${study ? heading('BookOpen', '加入今日') : heading(symbols[kind], (row?.id ? '编辑' : '新建') + labels[kind])}
+    <form data-kind="${kind}" data-id="${row?.id || ''}"${study ? ' class="study-form"' : ''}>
+      ${targets?.length ? `<label class="study-destination">保存到<select name="destination" required>
+        ${targets.length > 1 ? '<option value="">请选择要保存的账号</option>' : ''}
+        ${targets.map(({ label }, i) => `<option value="${i}">账号副本 · ${esc(label)}</option>`).join('')}
+        <option value="local">本机存档（未登录）</option>
+      </select></label>` : targets ? `<div class="study-destination"><b>保存到本机存档</b>
+        <small>未检测到已打开的账号副本。</small></div>` : ''}
       ${kind === 'notes' ? `<label>随记内容<textarea name="text" rows="7" maxlength="4000" required autofocus>${text}</textarea></label>` :
         `<label>${expense ? '支出项目' : '任务名称'}<input name="text" maxlength="100" required autofocus value="${text}"></label>`}
       ${expense ? `<div class="pair"><label>金额 (¥)<input name="amount" inputmode="decimal" aria-required="true" aria-describedby="amount-error"
@@ -571,8 +646,6 @@ export function editForm(kind, date, row) {
         <label>分类<select name="category">${categories.map(c => `<option ${row?.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label></div>` : ''}
       <label>日期<input name="date" type="date" min="0001-01-01" max="9999-12-31" required value="${value}"></label>
       ${expense ? '' : knowledgeField(row?.source)}
-      ${kind === 'notes' && !row?.id && row?.source ?
-        '<label>明天接着做（选填）<input name="nextTask" maxlength="100" placeholder="填写后同时创建明日待办"></label>' : ''}
       ${kind === 'tasks' ? taskFlags(row) : ''}
       <div class="actions">${del}<button class="primary" type="submit">${icon('Check')}保存</button></div>
     </form>`
@@ -624,7 +697,7 @@ export function settingsForm(data, demo, cloudStatus) {
 }
 
 export function compareSnapshots(local, next, label) {
-  const counters = { tasks: '任务', notes: '随记', expenses: '支出', sessions: '专注记录' }
+  const counters = { tasks: '任务', notes: '随记', expenses: '支出', sessions: '专注记录', resources: '收藏' }
   const status = timer => {
     const seconds = Math.ceil(timeLeft(timer, Date.now()) / 1000)
     const state = timer.until ? (seconds ? '进行中' : '已到期') :
@@ -633,7 +706,7 @@ export function compareSnapshots(local, next, label) {
   }
   return `<table class="backup-compare"><thead><tr><th>内容</th><th>当前</th><th>${label}</th></tr></thead>
     <tbody>${Object.entries(counters).map(([key, title]) =>
-      `<tr><th scope="row">${title}</th><td>${local ? local[key].length : '未知'}</td><td>${next ? next[key].length : '—'}</td></tr>`).join('')}
+      `<tr><th scope="row">${title}</th><td>${local ? local[key]?.length ?? 0 : '未知'}</td><td>${next ? next[key]?.length ?? 0 : '—'}</td></tr>`).join('')}
     <tr><th scope="row">专注计时</th><td>${local ? status(local.timer) : '未知'}</td><td>${next ? status(next.timer) : '—'}</td></tr></tbody>
   </table>`
 }
@@ -652,19 +725,32 @@ export function authForm(register = false, email = '', message = '') {
     <p class="hint">登录状态保留在此标签页。退出后，账号副本仍保存在这台设备上。</p>`
 }
 
-export function cloudForm(email, local, remote, first, message) {
+function cloudDifference(diff, first) {
+  const { onlyLocal, onlyRemote, changed, identical, protectUpload, protectDownload } = diff
+  const warning = protectUpload ? '本机没有个人记录，已阻止上传。建议下载云端存档。' :
+    protectDownload && !first ? '云端没有个人记录，已阻止下载覆盖。' : ''
+  const summary = onlyLocal || onlyRemote || changed ? `<dl class="cloud-stats">
+    <div><dt>本机独有</dt><dd>${onlyLocal}</dd></div>
+    <div><dt>云端独有</dt><dd>${onlyRemote}</dd></div>
+    <div><dt>内容不同</dt><dd>${changed}</dd></div>
+  </dl>` : `<p>${identical ? icon('CircleCheck') + '本机与云端内容一致' : '个人记录相同，计时、设置、示例或顺序有差异'}</p>`
+  return `<div class="cloud-diff">${summary}${warning ? `<strong class="cloud-warning">${icon('Info')}${warning}</strong>` : ''}</div>`
+}
+
+export function cloudForm({ email, id }, local, { remote, first, message, diff }) {
   const status = remote ? `云端版本 ${remote.revision} · ${new Date(remote.updatedAt).toLocaleString('zh-CN')}` : '云端还没有存档'
   return `${heading('RefreshCw', '云端同步')}
-    <div class="cloud-user"><span>${esc(email)}</span><button data-act="cloud-logout">退出登录</button></div>
+    <div class="cloud-user"><span title="${esc(email)}">${esc(email)}</span><small>#${esc(id.slice(-6))}</small><button data-act="cloud-logout">退出登录</button></div>
     <p class="cloud-status" role="status">${esc(message || status)}</p>
-    ${message ? '' : `${compareSnapshots(local, remote?.data, '云端')}
+    ${message ? '' : `${remote ? cloudDifference(diff, first) : ''}${compareSnapshots(local, remote?.data, '云端')}
+      <p class="hint">${first ? '首次同步会保留原本机存档，改用账号副本。' : '本机修改需手动上传。'}差异不计示例，整份同步，不合并记录。</p>
       <div class="pair">
-        <button data-act="cloud-upload">${icon('Upload')}上传本机</button>
-        <button data-act="cloud-download" ${remote ? '' : 'disabled'}>${icon('Download')}下载云端</button>
-      </div>
-      <p class="hint">${first ? '首次同步后将使用独立的账号副本，保留原本机存档。' : '本机修改需手动上传。'}同步整份存档，不合并记录。</p>`}
+        <button data-act="cloud-upload" ${diff.protectUpload ? 'disabled' : ''}>${icon('Upload')}上传本机</button>
+        <button data-act="cloud-download" ${!remote || (!first && diff.protectDownload) ? 'disabled' : ''}>${icon('Download')}下载云端</button>
+      </div>`}
     <div class="actions">
       ${local ? `<button data-act="export">${icon('Download')}导出备份</button>` : ''}
+      ${local ? '<button data-act="cloud-history">恢复点</button>' : ''}
       <button data-act="cloud">${icon('RefreshCw')}重新对比</button>
     </div>`
 }

@@ -6,7 +6,7 @@ import { createFold, createRibbon, FOLD_DURATION, formFor, recordAt, slotAt } fr
 import { brushedMetal } from '../src/engine/surface.js'
 import { createDrive, createSignals } from '../src/engine/motion.js'
 import { demoData } from '../src/demo.js'
-import { cardRows, cents, classifyCapture, dailyActions, day, finishTimer, fresh, interpret, knowledgeLink, newTimer, pending, periodRange, periodRows, reviewSummary, shiftPeriod, studyResume, sum, timeLeft, todayTasks, validate } from '../src/data.js'
+import { applyRecap, cardRows, cents, classifyCapture, dailyActions, day, finishTimer, fresh, interpret, knowledgeLink, newTimer, pending, periodRange, periodRows, reviewSummary, shiftPeriod, studyResume, sum, timeLeft, todayTasks, validate } from '../src/data.js'
 
 const date = '2026-12-31'
 const fins = 240
@@ -318,6 +318,66 @@ test('daily actions filter unfinished work and include a review only when due', 
     d.tasks[0].review = bad
     assert.throws(() => validate(d))
   }
+})
+
+test('a recap schedules just the chosen review from today, even for an older session', () => {
+  const session = { date, until: +new Date(`${date}T18:00`), minutes: 25 }
+  for (const [reviewDays, due] of [[1, '2028-02-29'], [3, '2028-03-02'], [7, '2028-03-06'], [14, '2028-03-13']]) {
+    const d = fresh(date)
+    d.sessions.push(session)
+    const note = { text: '', date, source: 'https://rysta.pages.dev/learn/adc#input' }
+    applyRecap(d, { session }, '2028-02-28', { note, reviewDays, reviewText: '采样误差' })
+    assert.equal(validate(d).tasks.length, 5)
+    assert.deepEqual(d.tasks[0], { id: d.tasks[0].id, date: due, text: '采样误差', review: true,
+      done: false, important: false, source: note.source })
+    assert.deepEqual(dailyActions(d, shiftPeriod('day', due, -1)).review, [])
+    assert.deepEqual(dailyActions(d, due).review, [d.tasks[0]])
+    assert.equal(d.notes.length, 2)
+    assert.deepEqual(d.sessions, [session])
+  }
+})
+
+test('two recaps cannot schedule the same pending review twice or partially save a conflict', () => {
+  const d = fresh(date)
+  const task = structuredClone(d.tasks[0])
+  const session = { date, until: +new Date(`${date}T18:00`), minutes: 25, taskId: task.id }
+  d.sessions.push(session)
+  const note = { text: '', date, source: 'https://rysta.pages.dev/learn/adc' }
+  const options = { note, reviewDays: 3, reviewText: '采样精度' }
+  const save = changes => applyRecap(d, { session, task }, date, { ...options, ...changes })
+  save()
+  const before = structuredClone(d)
+  assert.throws(() => save({ complete: true, note: { ...note, text: '草稿' }, reviewText: ' 采样精度 ' }), /已有相同复习/)
+  assert.deepEqual(d, before)
+  save({ reviewDays: 7 })
+  save({ note: { ...note, source: 'https://rysta.pages.dev/learn/dac' } })
+  assert.equal(validate(d).tasks.filter(t => t.review).length, 3)
+})
+
+test('a recap can just finish a task; invalid or stale choices leave the archive and tasks intact', () => {
+  const d = fresh(date)
+  const task = structuredClone(d.tasks[0])
+  const session = { date, until: +new Date(`${date}T18:00`), minutes: 25, taskId: task.id }
+  d.sessions.push(session)
+  const before = structuredClone(d)
+  const note = { text: '', date }
+  const save = fields => applyRecap(d, { session, task }, date, { note, ...fields })
+  assert.throws(() => save({}), /至少/)
+  for (const reviewDays of [-1, 2, 1.5, 15, NaN]) {
+    assert.throws(() => save({ complete: true, reviewDays, reviewText: task.text }), /间隔/)
+  }
+  assert.throws(() => save({ complete: true, reviewDays: 1, reviewText: '  ' }), /复习内容/)
+  assert.deepEqual(d, before)
+  save({ complete: true })
+  assert.equal(d.tasks[0].done, true)
+  assert.equal(d.tasks[0].sample, undefined)
+  assert.equal(d.tasks.length, before.tasks.length)
+  assert.deepEqual(d.notes, before.notes)
+  assert.throws(() => save({ complete: true, nextTask: '新任务' }), /关联任务/)
+  assert.equal(d.tasks.length, before.tasks.length)
+  d.sessions = []
+  assert.throws(() => save({ nextTask: '新任务' }), /专注记录/)
+  assert.equal(d.tasks.length, before.tasks.length)
 })
 
 test('weekly review stays read-only and surfaces overdue work plus the next action', () => {
@@ -1795,6 +1855,35 @@ test('backup validation refuses invalid IDs, dates, flags and timer fields', () 
     const d = fresh(date)
     mutate(d)
     assert.throws(() => validate(d))
+  }
+})
+
+test('新增同状态任务或等长随记时，色段跟随可见记录，清空后恢复银色', () => {
+  for (const view of ['tasks', 'notes']) {
+    const r = createRibbon(new OrthographicCamera(), {})
+    const weights = r.advance(formFor(view), 0, true)
+    const draw = rows => {
+      r.setRows(rows, view, '', null, { date })
+      r.update({ time: 0, dt: 0, reduce: true, width: 778, height: 698, focus: {}, intro: 1, weights })
+      const colors = []
+      for (const { slot, color } of r.order) colors[slot] = color.getHex()
+      return colors
+    }
+    const empty = draw([])
+    const rows = ['电路', '信号', '测量'].map((text, id) => ({ kind: view, date, text, id }))
+    const one = draw(rows.slice(0, 1)), three = draw(rows)
+    assert.notDeepEqual(three, one, view)
+    const hues = new Set()
+    for (const i of rows.keys()) {
+      const slot = slotAt(i, rows.length)
+      const color = three[slot]
+      const red = color >> 16, green = color >> 8 & 255, blue = color & 255
+      assert.ok(view === 'tasks' ? green - blue > 24 : Math.abs(red - green) > 24, `${view}: ${slot}`)
+      hues.add(Math.sign(red - green))
+    }
+    if (view === 'notes') assert.equal(hues.size, 2, '随记色段只有同一种色调')
+    assert.deepEqual(draw(rows.slice(0, 1)), one)
+    assert.deepEqual(draw([]), empty)
   }
 })
 

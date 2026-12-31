@@ -159,6 +159,7 @@ export async function gestures(browser, url) {
     await page.waitForSelector('#world[data-card=open]')
     await checkReader()
     await idle('reduced-motion reading')
+    assert.ok(await card.locator('.paper-head').evaluate(fits), 'archive card header overflows at 320px')
     assert.ok(await page.locator('#cassette button').evaluateAll(touchTargets))
     const selected = await record()
     await page.tap('#cassette [data-act=edit]')
@@ -189,7 +190,7 @@ export async function gestures(browser, url) {
     assert.ok(await page.locator('.paper-foot').evaluate(fits))
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
     await cdp.detach()
-    for (const width of [900, 901, 1119, 1120, 1440, 1920, 320]) {
+    for (const width of [900, 901, 1119, 1120, 1440, 1920, 361, 320]) {
       await page.setViewportSize({ width, height: 680 })
       await page.waitForFunction(() => {
         const box = document.querySelector('#cassette').getBoundingClientRect()
@@ -197,7 +198,7 @@ export async function gestures(browser, url) {
         return Math.abs(box.x + box.width / 2 - world.x - world.width / 2) < 1 && box.width > 280
       })
       assert.equal(await record(), selected)
-      assert.ok(await page.locator('.paper-head').evaluate(fits))
+      assert.ok(await card.locator('.paper-head').evaluate(fits), `archive card header overflows at ${width}px`)
       assert.ok(await page.locator('.paper-foot').evaluate(fits))
     }
     assert.deepEqual(failures, [])

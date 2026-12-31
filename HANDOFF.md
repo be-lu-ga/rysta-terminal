@@ -1,4 +1,181 @@
-# Rysta 的数字终端 V0.2 · Project Observatory 交接
+# Rysta 的数字终端 · Project Observatory 交接
+
+## 2026-12-31 · 窄屏档案阅读卡顶栏（整站回归通过）
+
+1. **当前总目标与验收标准**：320px 首次开卡、横竖屏切换和三位数编号均无顶栏溢出，拆解、编辑、收回按钮至少 44×44px 且可点。
+2. **已完成改动清单**：保留 `src/style.css` 中卡宽 ≤324px 的 `.paper-head` 零间距；卡宽 ≤344px 且有拆解入口时，编号两侧内边距收至 4px，类型保留图标、收起文字。`tests/gestures.mjs` 增加 320px 首次开卡和 361px 切屏检查，`tests/journey.mjs` 用第 241 张卡验证 320px 顶栏。
+3. **已运行验证与真实结果**：旧构建 320px 顶栏占 262/260px，间距归零后为 260/260px；随后复现 361px 下第 8、241 张分别溢出 6、15px。修后生产预览 `node .work/reader-boundary.mjs` 30 组布局、90 次按钮尺寸及命中检查通过。最终 `npm run verify` 退出 0，150/150 单测、1700 模块构建、主页及 18 组浏览器回归、差异检查通过，见 `.work/reader-boundary-verify.log`。下节 `gestures.mjs:200` 失败已解决，未测实体设备。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地验收已完成；本机预览 `http://127.0.0.1:4317/?demo=1#notes`，可开卡并切换方向。三位数编号截图 `.work/reader-241-{320,361,381,667}.png`。未提交、推送或部署。
+5. **关键约束与已排雷结论**：断点按阅读卡容器宽度判断，横屏分栏卡宽为视口的一半（上限 440px）。不要缩小按钮或放宽溢出断言；保留既有工作树，使用隔离浏览器，不动个人存档、云端或 `_research/`。
+
+## 2026-12-31 · 六层档案检视器手机间距与退出焦点（本轮完成）
+
+1. **当前总目标与验收标准**：档案卡进入六层检视后，桌面横向拆解、手机竖向拆解，控件保持可点，标签不重叠，旋转/复位和关闭后的原卡焦点均正确。
+2. **已完成改动清单**：`src/specimen.css` 在短高度横屏增加 `@media (max-height: 440px) and (orientation: landscape)`，把拆解标签字号从 10px 收至 9px，修复 430～667×320 下第 03/04 标签约 0.6px 的固定重叠；六层模型与检视入口仍由 `src/engine/specimen.js`、`src/specimen-view.js`、`tests/specimen.mjs` 提供。
+3. **已运行验证与真实结果**：`npm test` 150/150 通过；`npm run build` 成功，1700 个模块；`.work/specimen-model-check.mjs` 明暗两主题、六层显隐、旋转、资源释放通过；开发端 `specimenChecks` 与生产端 14318 `specimenChecks` 均通过。430、568、667×320 横屏标签间距分别为 `33.52,16.19,3.36,15.05,30.16` px，320×640、390×844 竖屏无重叠，控件均至少 44px，关闭后焦点回到原 `data-act="inspect-file"`。完整生产 `tests/browser.mjs` 在 `gestures.mjs:200` 的 `.paper-head` 适配断言失败，其他已执行检查（含 `specimenChecks`）通过；该失败与本轮检视器改动无关，未修改相关代码。
+4. **未完成事项与下一步第一条指令**：如继续本主题，先执行 `git status --short --branch --untracked-files=all`，再在 `http://127.0.0.1:4317/?demo=1#notes` 实看 430～667×320 横屏标签的视觉留白；若转向整站回归，先单独复现 `tests/gestures.mjs:200`，不要把它归因于检视器。
+5. **关键约束与已排雷结论**：保留六层横/纵拆解、手动旋转隐藏标签、复位显示标签和关闭后焦点恢复；不要改动个人存档、云端或 `_research/`。短横屏仅缩小标签字号，不改变模型投影、控件尺寸或竖屏排版。
+
+## 2026-12-31 · 右上角标题、收藏星体、任务环与阵列色段、阵列提亮（最新，待同主题对照）
+
+1. **当前总目标与验收标准**：桌面抽卡和放大时右上角标题与日期控件保持可用，星环中央是更小的星体，任务环和档案阵列随可见内容着色；最新用户要求「阵列的卡片可以像其他的一样是不同颜色的，另外我觉得目前阵列默认状态下颜色太深了，参考一下 https://rhine.lubeiluchen.cc/ 里阵列的颜色，和每一个叶片的设计」。目前把卡片按阵列中的叶片理解。需复核阵列默认亮度、色段区分、单片边缘与留缝，等用户观感。
+2. **已完成改动清单**：`src/ui.js` 的 `panelShell` 把 h2 和按钮纳入 `.panel-controls`，`src/style.css` 去除标题退场，吸顶 0，窄桌面紧凑排版；`tests/periods.mjs` 覆盖放大与滚动后抽卡。`src/engine/surface.js` 的 `planetSurface` 自绘云带、昼夜交界与边缘光，`src/engine/ribbon.js` 的 `core` 半径 .61 → .51 → .48，慢速自转，减少动态静止。`tintRecord` 在逻辑片位上画渐变色段，按状态区分普通、重要、逾期、已完成任务，专注记录铜色。最后一次改动用 `noteColors` 按可见顺序轮换六色，亮暗主题均提高 `sheen`，调细调亮顶部 `ticks`，`brushedMetal` 按档案纵深补柔光。`tests/logic.test.js` 增加相同状态、等长随记、删减和清空时的配色验证。同步 `README.md` 和 `docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：修前 `zoom hid the panel heading`，初版标题下移 8 px，修后 `node .work/date-corner-check.mjs`、`node .work/zoom-date-geometry.mjs` 通过，窄屏三类周期检查也通过。`node .work/planet-review.mjs` 桌面/手机明暗取景通过，桌面中心球直径约 90 → 71 px。单色时新增普通任务的复现报 `AssertionError [ERR_ASSERTION]: tasks`。`npm run verify` 预览报 `listen EACCES: permission denied 127.0.0.1:4318`，当时 4318 已由其他进程占用，未干预。改用 14318 跑等价验证：六色提亮前 150/150、构建、18 组浏览器与 `git diff --check` 均通过，见 `.work/title-color-tests.log`、`.work/title-color-production.log`。最终六色提亮后 `node --test --test-reporter=dot tests/*.test.js` 150 项通过、`npm run build`、`metalChecks` 和差异检查通过，未再跑整套浏览器。官网可打开，但点开场 `getByText('ENTER SYSTEM').first()` 报 `locator.click: Timeout 8000ms exceeded`、`element is inert`，仅参考了现有只读 `_research/Rhine-Lab-Dashboard/web/rhine-motif.js` 中的分层、顶边与侧面表现，不视为已完成线上视觉对照。未测真机、未提交推送或部署。
+4. **未完成事项与下一步第一条指令**：
+   1. `git status --short --branch --untracked-files=all`，先看 `.work/array-six-light.png`、`.work/array-six-dark.png`。旧 `.work/tinted-notes-1440-light.png` 实际为暗色，`-dark.png` 实际为浅色（同一页面从任务暗色切到档案，主题沿用），需交换后按同主题比较，勿采用上次跨主题亮度数字。
+   2. 以独立 Edge 实看参考站，等自动入场或选可见按钮，检查 `.work/rhine-study-archive.png` 与 `http://127.0.0.1:4317/?demo=1#notes` 的全景和近景，按差异决定是否再微调，保留六色与轻亮方向。当前还未获得用户对这版的反馈。
+   3. 最后补生产浏览器回归，4318 仍占用时用 `node --input-type=module -e "import {preview} from 'vite';const app=await preview({preview:{host:'127.0.0.1',port:14318,strictPort:true}});process.env.BASE_URL='http://127.0.0.1:14318/';try{await import('./tests/browser.mjs')}finally{await app.close()}"`。源码有改动则先 `npm test`、`npm run build`。
+5. **关键约束与已排雷结论**：保留已有未提交及未跟踪文件、个人存档与云端，`_research/` 只读。官网与旧本地参考可能不同，不直接照搬代码或素材。不要恢复全阵列蓝色扫光、顶部横移工具栏或大号中心球。六色按当前可见列表序号，不是永久绑定 ID。演示 `http://127.0.0.1:4317/?demo=1#tasks`、`#library`。本地图片 `.work/planet-1440-light.png`、`.work/planet-close-1440-dark.png`、`.work/tinted-tasks-1440-light.png`。
+
+## 2026-12-31 · 日期栏固定右上角、收藏星环近景与竖屏开卡（本地验收通过）
+
+1. **当前总目标与验收标准**：桌面放大或抽卡时日期栏留在右上角，收藏双轨绕中心球运行，放大仍对准片位，竖屏开卡时双轨和球在卡片上方，收卡恢复原取景，触屏检视不误开收藏。
+2. **已完成改动清单**：接续 `src/style.css`、`src/scene.js`、`src/main.js`、`tests/periods.mjs`、`tests/browser.mjs` 的日期栏和开场等待，`src/engine/plate.js`、`src/library-wall.js`、`src/library-wall.css`、`src/engine/ribbon.js`、`tests/library.mjs` 的星环检视、触屏、同轨碎片及竖屏让位。本轮在 `src/engine/camera.js` 的 `zoomBy` 按星环高度限制纵向平移，`pickupZoom` 与 `src/engine/ribbon.js` 的 `update` 在上下布局开卡时逐渐抵消手动缩放和平移。`tests/orbit.test.js` 补近景开卡和关闭复位回归。同步 `README.md`、`docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：接手时 `npm run verify` 报 `放大后片位 20 偏离指针`，280% 下外轨偏移 132 px。修后另测得 390×844 竖屏开卡上方仅 108 px，近景球心在第 126 px；新增用例复现后修到第 54 px。最终 `npm run verify` 退出 0，149/149 单测、1697 模块构建、18 组生产浏览器回归、差异检查通过，见 `.work/orbit-reader-final-verify.log`。旧 `.work/startup-verify.log` 的回车导航超时已解决。`node .work/orbit-portrait-inspect.mjs` 三档竖屏 × 全景/280%、`node .work/orbit-touch-qa.mjs` 八组触屏、`node .work/orbit-shard-probe.mjs` 七档均通过；修正近景开卡前 `node .work/library-safe.mjs` 37 组通过。未测实体设备。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地 `http://127.0.0.1:4317/?demo=1#library` 放大到上缘色段，点开、收回；日期栏看 `http://127.0.0.1:4317/?demo=1#tasks`。截图 `.work/orbit-portrait-390-844-zoom.png`、`.work/desktop-task-pickup.png`。待真机和用户观感反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：只在上下布局阅读时临时调整投影，勿 `lens.reset()` 丢失用户取景。分栏飞片离轨时锁定落点，双轨继续转动。图纸按钮触发后等待绘制帧；首页开场期间首次回车仅跳过。保留双环开场、已有未提交及未跟踪改动，不动个人存档、云端和 `_research/`。
+
+## 2026-12-30 · 莱茵式双环开场（专项与构建通过）
+
+1. **当前总目标与验收标准**：用户要求学习 `https://rhine.lubeiluchen.cc/` 做开场，并明确「就用参考站那种莱茵特色的标识」。首页打开时正负号双环从中心描出，显现 Rysta 字标，自动进入工作台；可跳过，减少动态与业务直达不受阻。
+2. **已完成改动清单**：`index.html` 首绘按首页和减少动态设置 `data-welcome`，`#startup` 使用独立绘制的横向双环 SVG、左加右减、RYSTA·OS 与「Rysta 的数字终端」，点击、键盘、路由变化、动画结束或超时均可退出；`src/style.css` 的 `.start-lockup/.start-ruler` 和 `start-*` 动画约 2.4 秒。`src/scene.js`、`src/main.js` 解开旧 `data-boot` 校准盘与三维场景的耦合，保留业务页原本的 .92 秒入场和 `skipIntro`。`tests/browser.mjs` 的 `home()` 截图前等遮罩退出。4317 已按用户上一条请求重新启动。未提交、推送或部署。
+3. **已运行验证与真实结果**：独立 Edge + Playwright 内联脚本在 4317 验证桌面 1440×900 自动收幕、390×844 触摸跳过、568×320 Esc 跳过、减少动态直接显示、收藏和任务直达六项通过，无脚本错误。`npm run build` 成功（1697 模块），`git diff --check -- index.html src/style.css src/main.js src/scene.js tests/browser.mjs` 仅换行提示。本次开场改后尚未跑完整 `npm run verify`，未测真机，未获用户观感反馈。下方 144 项单测及全套通过是开场前的结果。
+4. **未完成事项与下一步第一条指令**：先 `git status --short --branch --untracked-files=all`，再 `npm run verify *> .work/startup-verify.log` 并检查退出状态及日志；首页开场可能影响此前直接点击或 `elementFromPoint` 的时机，保持首屏检查有效。预览 `http://127.0.0.1:4317/?demo=1`，刷新重播，截图 `.work/start-1440.png`、`.work/start-390.png`、`.work/start-568.png`。
+5. **关键约束与已排雷结论**：双环正负号是用户最新指定的开场风格，不要换回方框 R 或刻度盘；站内导航的 R 图标保留。仅首页整页加载播放，切页返回首页不重播，不阻塞直达、账号回跳与知识库导入，首页不得加载 Three.js。首绘设置在 `index.html`，不要重新依赖 `scene.js` 释放遮罩。参考站有手动进入按钮，此版自动进入，无需强制点击。保留原有未提交和未跟踪文件，不碰个人存档、云端和 `_research/`。
+
+## 2026-12-30 · 收藏单屏星环与阅读卡（本地验收通过）
+
+1. **当前总目标与验收标准**：收藏馆仅保留星环，主页面不需滚动，桌面与手机含安全区能点选、翻页并读完 16 条示例的标题和网址，参考 Rhine Lab · Analysis OS 的卡片层次与留白。
+2. **已完成改动清单**：接续 `src/library-view.js`、`src/library-wall.js` 的 `orbitLayout/mountWall`、`src/engine/ribbon.js`、`src/scene.js` 和 `src/style.css` 已完成的星环单入口、按可用高度分页与小横屏排版。续作将 `src/library-wall.css` 的紧凑条件改为阅读卡自身高度，`readingCard` 在最矮卡片上把类型与阅读状态排到关闭键下方。`src/style.css` 的 `--film/--edge` 调整透光和亮边；同步 `tests/library.mjs` 的 `checkNarrowReader`、`README.md` 和 `docs/OBSERVATORY.md` 的「收藏卡面与留白」。
+3. **已运行验证与真实结果**：原先 320×568 留 34 px、568×320 留 21 px 时分别有 9、5 条示例需要卡内滚动，新增测试报 `the lecture title and URL should fit together at 320×568`。修后 `node .work/library-safe.mjs` 37 组无溢出、遮挡或示例滚动；`node .work/fit-card.mjs` 14 档 × 2 主题 × 16 条通过。首次 `npm run verify` 在 `tests/periods.mjs:139` 报 `period controls jumped or were clipped moving back to the side`；单独排查曾遇 `Math.abs(await thumb() - 2) < .01` 超时，等动画结束后采到双向中间点且均可点击。未改周期测试，原样重跑 `npm run verify` 退出 0：144/144 单测、1697 模块构建、18 组生产浏览器回归及差异检查通过，见 `.work/library-orbit-final.log`。未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地预览 `http://127.0.0.1:4317/?demo=1#library`，截图 `.work/fit-card-orbit-1440-light.png`、`.work/fit-card-orbit-390-dark.png`、`.work/library-safe-568-320-21.png`。等用户观感或真机反馈；未提交、推送或部署。
+5. **关键约束与已排雷结论**：下文晶格与双布局说明均为历史，旧 `layout=orbit` 链接仍可用。总览列表和超长正文保留内部滚动；不隐藏页面滚动条来掩盖溢出。不要把整个卡头隐藏，否则丢失阅读状态。`tests/periods.mjs` 的 `checkPeriodDock` 在 `sample` 内反复注册定时器，诊断时往返共采到七万余条，若再失败可单独排查。保留已有未提交与未跟踪文件，使用隔离浏览器，不动个人存档、云端或 `_research/`。
+
+## 2026-12-30 · 收藏总览独立弹页（本地验收通过）
+
+1. **当前总目标与验收标准**：收藏馆的多列展柜移出页面下方，点工具栏「总览」按需弹出，桌面大面板、手机全屏，关闭保留仍匹配的阅读卡，点标题可定位，筛选、编辑和打开原文在无 WebGL 时也可用。
+2. **已完成改动清单**：`src/library-view.js` 的 `filters/mountLibrary/paint/select` 接入原生 `dialog` 和共享筛选；`src/style.css` 固定弹页标题与筛选栏，仅列表滚动；`src/main.js` 的 `toastHost/closeEditor/route/keydown` 处理弹窗层级、焦点、快捷键与提示。同步 `tests/library.mjs` 的 `libraryChecks`、`README.md` 和 `docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：旧版定向测试报 `the overview still occupies the library page`，1440 与 390 px 点击后页面下滚 727 / 802 px。改后 `node .work/overview-qa.mjs` 五档明暗共 10 组通过，开关、末行操作、编辑返回时外层滚动均为 0。`npm run verify` 退出 0，149/149 单测、1698 模块构建、18 组浏览器回归（含无 WebGL 总览、跨窗口编辑）及差异检查通过，只有换行提示，见 `.work/overview-verify.log`。未测真机。
+   本次交接已核对工作树、验证日志和六张截图路径，未重跑测试。无 WebGL 专项实测了搜索、类型筛选和点标题定位；编辑与打开原文在普通浏览器环境验证。
+4. **未完成事项与下一步第一条指令**：
+   1. 执行 `git status --short --branch --untracked-files=all`。当前 `master` 跟踪 `origin/master`，收藏弹页已在本地完成，未提交、推送或部署。
+   2. 打开 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`，仅当 4317 离线时运行 `npm run dev`。点工具栏「总览」→ 筛选 → 点标题定位，再打开总览按 `Esc`，应保留当前阅读卡。晶格入口为 `http://127.0.0.1:4317/?demo=1#library`。
+   3. 截图 `.work/overview-qa-{1440,390,320}-{light,dark}.png`。待用户体验反馈或真机验收，无待修复的已知失败，不重复实施下方历史建议。
+5. **关键约束与已排雷结论**：星环标题索引保留，中央小环已删除。总览与主页面共用同一份筛选状态，测试分别在 `.library-stage` 和 `.library-index` 内找按钮。编辑器叠在总览上，`Esc` 只关最上层；总览关闭时列表没有布局尺寸，选中项定位要放在 `showModal()` 后。保留所有未提交及未跟踪文件，尤其是 `src/library-view.js`、`src/library-wall.js`、`src/library-wall.css` 和 `tests/library.mjs`。用隔离浏览器验收，不动个人存档、云端数据和 `_research/`。
+
+## 2026-12-30 · 移除收藏中央小环、稳定标题栏（本地验证通过）
+
+1. **当前总目标与验收标准**：移除中央两道小环，保留 240 片主双轨和点选阅读，进入收藏时左右标题栏及手机下方索引从首帧起位置稳定。
+2. **已完成改动清单**：已删除 `src/engine/ribbon.js` 的 `miniOrbits`、80 片小环和高光，撤掉 `src/engine/surface.js` 小环专用的透明度传参，后者已与 HEAD 一致。`src/main.js` 的 `route` 在 `setView` 后更新收藏，按实际宽度排版。`src/library-wall.js` 的 `orbitIndex/paint` 和 `src/library-wall.css` 增加 `.orbit-sheet`，`src/scene.js` 的 `render` 仅对晶格和星环阅读卡层应用转场变换，索引原位淡入。`tests/library.mjs` 增加首帧和切换时的标题位置回归。
+3. **已运行验证与真实结果**：`node .work/mini-rail-enter.mjs --quick` 修前报 `visible titles moved during entry`，桌面直达、任务页和晶格转入最大偏移为 422、76.1、101.6 px。修后完整脚本 1440/390 两档共 14 条路径均为 0 px。星环和晶格 10 项单测、`npm run build`、生产预览 `libraryChecks` 通过。未测实体设备，未跑整站 verify。
+   移除小环后 115 项相关单测和构建通过。首次把 `--baseline` 传给 Node 报 `bad option: --baseline`，改用 `node --input-type=module - --baseline` 运行 `.work/mini-orbit-qa.mjs`（调整导入与截图前缀），1440、390、320 px × 正常/减少动态六组中心区域均为 0 个模型像素，标题及外环点选通过。最新截图 `.work/clear-center-before-1440-still.png`、`.work/clear-center-before-390-motion.png`。下方小环记录仅为历史，不要恢复。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。预览 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`。下方总览仍维持原样，建议保留标题索引，将多列总览改为按需打开，待用户决定。
+5. **关键约束与已排雷结论**：总览还提供点击标签、域名和直接编辑/打开等操作；若调整，需保留无 WebGL 的可用路径并同步 `tests/library.mjs` 中的列表操作。不要在上一页的窄网格中提前测宽。保留全部既有未提交和未跟踪文件。
+
+## 2026-12-30 · 收藏中心小星环材质与大小环联动（本地验证通过）
+
+最新：针对小环糊感，`src/engine/ribbon.js` 的 `miniOrbits` 保留 .17，片宽/厚 .25/.42 → .22/.22；`src/engine/surface.js` 的 `brushedMetal` 从几何属性 `baseOpacity` 取平面不透明度，主环和其他模型 .46，小环 .82，仍共享材质。`.work/mini-clarity.mjs after --check --all` 相对改前，10 组明暗、分辨率与像素密度的片内相邻像素亮度差均增加，三档静态截图中心以外无变化。149 项单测、构建、六组点选、`metalChecks` 和生产预览 `libraryChecks` 通过；未跑整套 verify，未测真机。`.work/mini-sharp-compare.png` 左旧右新，实际尺寸见 `.work/mini-sharp-after-1440-still.png` 和 `.work/mini-sharp-after-390-motion.png`。
+
+上轮：按反馈将 `src/engine/ribbon.js` 的 `miniOrbits` 比例从 .145 调到 .17。桌面 1440、手机模拟 390/320 下实测宽 116、55～56、44 px；六组点选、两档悬停联动及空选双向切换、115 项单测、构建通过。`.work/mini-orbit-17-compare.png` 左旧右新，桌面静态图差异仅在中央 116×70 px 内。以下尺寸和截图为调整前。
+
+1. **当前总目标与验收标准**：收藏星环中央两道微型交叉环与外层共用拉丝金属、按各自对应的大环同步旋转，悬停收藏时内外色段呼应，原有点选、阅读卡及转场正常。
+2. **已完成改动清单**：接续下节收藏阅读卡和展柜，在 `src/engine/ribbon.js` 的 `createRibbon/miniOrbits/update` 新增独立的 44+36 片小环，比例 .145，主环 240 个槽位保留。用户反馈第一版材质不对，后续改用 `plates.material`、独立几何属性、`orbitPose` 同相位和 `tints` 同色；`miniLight` 让悬停的三片组对应小片亮起并伸长。展开阅读卡后隐藏，转场跟随收放。未提交、推送或部署。
+3. **已运行验证与真实结果**：改后 `node --test --test-reporter=dot tests/orbit.test.js tests/logic.test.js tests/voronoi.test.js` 115 项通过；`npm run build` 1698 模块；`node .work/mini-orbit-qa.mjs` 1440/390/320 像素 × 正常/减少动态六组通过，中央宽 99/47~48/38 像素，点小环不误选，标题卡及外片可用。临时 Node 联动探针最初 `assert.ok(Math.abs(p.color.r-mini.instanceColor.getX(i))<1e-5)` 失败，因以深度排序第一片代替同组三片中的采样片；改为完整 RGB 对照同组同记录，16 和 240 条逐条高光及移开恢复全部通过。`git diff --check -- src/engine/ribbon.js` 仅换行提示。整站 verify 为下节小环前结果，暗色切页与 metalChecks 在初版小环通过，材质更新后未重跑这两项；未测真机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。打开 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`，悬停标题和大环色段查看联动；截图 `.work/mini-orbit-after-1440-still.png`、`.work/mini-orbit-after-390-motion.png`。当前同色同相位及联动高光待用户观感反馈，未指定是否需要实体连线。
+5. **关键约束与已排雷结论**：保留所有原有未提交和未跟踪改动，不动个人存档和 `_research/`。普通 `MeshStandardMaterial` 与独立双倍转速是被替换的初版，勿恢复。小环不能共用外片按深度排序的动态几何属性，逻辑槽位读取 `tints`，拾取仍只认主环。验证使用隔离 Edge 演示页。
+
+## 2026-12-30 · 收藏阅读卡、默认空选与多列展柜（本地验收通过）
+
+1. **当前总目标与验收标准**：进入收藏不自动选卡，点选后在大卡内阅读并打开网址，手机横滑翻卡、纵滑长文，离开时侧栏不重叠，总览按屏宽多列排列。
+2. **已完成改动清单**：接续 `src/library-view.js` 的 `select/dismiss`、`src/library-wall.js` 的 `readingCard/paint`、`src/library-wall.css` 的退场规则和 `src/style.css` 的展柜。此次为 `mountWall` 补横滑时的原生手势处理，`.wall-faces` 复用 `reader` 窄屏排版，`.library-copy` 调整留白和网址断行。`tests/library.mjs` 补卡内打开原文、竖滑超长链接及两种布局 320px 的长网址回归；同步 `README.md`、`docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：修前 `.work/reader-checks.mjs` 横滑后点唯一结果报 `locator.getAttribute: Timeout 15000ms exceeded`，`.work/collection-fit.mjs` 320px 星环 14 条、晶格 1 条需滚动。修后 8 档 × 2 布局 × 2 主题 × 16 条全部通过；`node .work/gesture-check-reader.mjs` 标题横滑 8/8、超长网址纵滑 4/4。320/1024/1440px 总览实测 2/3/4 列，两布局长网址逐行及按钮命中通过。交接前已验 6 条切页路径无重叠。`npm run verify` 退出 0：149/149 单测、1698 模块构建、18 组浏览器检查及差异检查通过，见 `.work/collection-final-verify.log`。未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。预览 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`，截图 `.work/lecture-orbit-320.png`、`.work/lecture-voronoi-320.png`、`.work/cabinet-1440.png`。待用户反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：横滑后浏览器惯性手势可吞掉下一次点击，仅对已确认的横拖阻止默认行为，保留 `.library-copy` 纵向滚动。普通示例完整显示，超长链接可滚动至末尾。保留未跟踪文件和个人存档，下节小卡尺寸已过时。
+
+## 2026-12-30 · 星环中央阅读卡（历史，本地验收通过）
+
+1. **当前总目标与验收标准**：星环中央卡与任务、随记阅读卡使用同款纸面、进度条、反色编号和虚线，手机保留标题、类型色条和阅读状态。
+2. **已完成改动清单**：接续 `src/library-wall.js` 的 `face()` 复用 `.paper-card` 及 `src/library-wall.css` 的纸卡排版；`orbitLayout()` 将小卡高度下限设为 38px，窄屏紧凑显示一行标题，晶格悬停高光不再覆盖纸面。
+3. **已运行验证与真实结果**：`node .work/reader-fit.mjs` 改前 5 档明暗主题共 10 组隐藏标题与分隔线，修后 11 档 × 2 主题 × 16 条通过。`node .work/orbit-dense.mjs` 240、241、1000 条通过；`node .work/orbit-picking-qa.mjs` 鼠标与模拟触屏 60/60。`node --test tests/orbit.test.js tests/resources.test.js` 9/9，`npm run build` 1698 模块，4318 生产预览 `libraryChecks` 通过。未重跑全套 `verify`，未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。预览 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`，截图 `.work/reader-final-{1440,390,320}-{light,dark}.png`。待用户反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：容器查询按卡片内容尺寸触发；390px 手机中央卡约 91×42px，不能按高度低于 50px 直接隐藏标题。保留双轨编号与卡面之间的间距，以及既有未提交、未跟踪文件。
+
+## 2026-12-30 · 星环分段与多卡查找（本地回归通过）
+
+1. **当前总目标与验收标准**：星环随筛选结果、资源类型和阅读状态改变，桌面两侧和手机环下能同时查找多条收藏，点色段、标题卡或列表后选中项、编号与原文一致。
+2. **已完成改动清单**：接续 `src/engine/orbit.js` 的 `orbitSegments`、`orbitColors` 和 `src/engine/ribbon.js` 的 `prepareWall/wallPose`、`src/scene.js` 的 `wall.hit`，修正可避免的色段粘连、保留选中段的编号位置。`src/library-wall.js` 的 `orbitLayout/orbitIndex/mountWall/projectFaces` 接通可见收藏、响应式标题卡、跨页定位和悬停；`src/library-wall.css` 排版，`src/library-view.js` 保留左右键焦点。`tests/orbit.test.js` 与 `tests/library.mjs` 覆盖映射、手机分页、筛选及换形，`README.md`、`docs/OBSERVATORY.md` 同步说明。
+3. **已运行验证与真实结果**：接续时 `wallPose` 报 `Cannot read properties of undefined (reading '-1')`，页面未传 `records`。修复后 `node .work/orbit-guide.mjs` 七档双主题通过，1440×900、390×844、320×640 每页分别展示 16、8、4 条示例；`node .work/orbit-picking-qa.mjs` 桌面鼠标、模拟触屏实点 60/60；`.work/orbit-dense.mjs` 的 240、241、1000 条末项定位，`.work/orbit-index-motion.mjs` 动画及拦截原文弹窗校验通过。首次 `npm run verify` 报 `orbit: blank metal frame`，改为跟随绘制取样后重跑退出 0：149/149 单测、1698 模块构建、18 组浏览器检查及差异检查通过，日志 `.work/orbit-index-final.log`。未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`，对比图 `.work/orbit-counts.png`，首屏 `.work/orbit-guide-{1440,390,320}-light.png`。等待用户观感反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：双轨共 240 片，超出时抽样并包含选中项，分页与列表可达全部；空结果保留细轨。`node .work/orbit-readback.mjs` 证实固定时钟下独立 rAF 会读到已清空的 WebGL 缓冲，跟随入场图层 style 改变采样的 293 帧均有内容，原生时钟 475 帧也通过。不要放宽空帧断言。演示与个人存档隔离，保留已有未提交及未跟踪文件。
+
+## 2026-12-30 · 星环直达、去掉背景幕布、16 条演示收藏（本地验收通过）
+
+1. **当前总目标与验收标准**：直达链接打开和刷新均显示交叉轨道式星环，画面与页面同底色，新增收藏可逐条选中，晶格分页与两种布局互切正常。
+2. **已完成改动清单**：`src/library-wall.js` 的 `orbit` 初始值支持 `?demo=1&layout=orbit#library`；`src/library-wall.css` 的 `.library-wall` 去掉独立灰底和两层网格；`src/demo.js` 的 `demoData` 增加 8 条，共 16 条，网站、论文、视频、工具各 4 条。`tests/library.mjs` 的 `libraryChecks` 覆盖直达、首屏分页与末页回首页。`README.md` 补星环入口和演示数量。
+3. **已运行验证与真实结果**：改前 `star ring link opened the grid`，背景实测 `rgba(41, 40, 33, 0.196)` 和两层渐变。直达修后 `node .work/orbit-direct.mjs` 在 1440 和 390 两档首次打开、刷新均为 `orbit` 并持续绘制。去背景和增加示例后 `node --test tests/resources.test.js tests/logic.test.js tests/growth.test.js` 122/122，`npm run build` 1698 模块，临时 4318 生产预览 `libraryChecks` 通过。`node .work/orbit-paper.mjs` 两档明暗主题的背景边缘取样无色差，64 次检查选中卡、列表、原文一致。未重跑全套 `verify`，未测真机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机直达 `http://127.0.0.1:4317/?demo=1&layout=orbit#library`；截图 `.work/orbit-four-examples.png`、`.work/orbit-paper-{1440,390}-{light,dark}.png`。待用户观感反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：通用 `?demo=1#library` 首屏仍为晶格，不要当作星环直达链接。演示刷新后重建，不向个人存档添加数据。保留已有未提交和未跟踪文件。下节全套回归早于直达、背景及示例调整。
+
+## 2026-12-30 · 收藏晶格与星环双向切换（本地验收通过）
+
+1. **当前总目标与验收标准**：晶格与星环互切时保留当前收藏，旧卡淡出、金属片收窄、新卡淡入，卡面不重叠，画布不闪空；完整回归通过。
+2. **已完成改动清单**：接续 `src/library-view.js`、`src/library-wall.js`、`src/library-wall.css`、`src/engine/voronoi.js`、`src/engine/orbit.js`、`src/engine/ribbon.js`、`src/scene.js` 的 240 片双布局及 `tests/metal.mjs` 已补齐的模块路由。本轮在 `tests/library.mjs` 的 `libraryChecks` 通过终端设置开启动画，`switchLayout` 逐帧核对双向卡面顺序、连续空档、窄片投影与画布像素；`README.md`、`docs/OBSERVATORY.md` 更新旧索引盘说明。保留现有转场时长与曲线。
+3. **已运行验证与真实结果**：修前复现 `layout transition did not leave a narrow-card handoff`。`node .work/print-frames.mjs` 在 1440×900、390×844 模拟尺寸各测双向，文字层透明度低于 5% 的采样跨度均约 206 ms，未见重叠或空帧，选中 ID 保持一致。修后 `npm run verify` 退出 0：146/146 单测、1698 模块构建、18 组浏览器检查及差异检查通过，仅换行提示，日志 `.work/stellar-handoff-verify.log`。未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机 `http://127.0.0.1:4317/?demo=1#library` 选一条收藏后点「星环」再点「晶格」可体验。待观感反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：演示在 `src/main.js` 的 `load()` 读取系统动态偏好，页面载入后 `emulateMedia` 不改变已保存到内存的 `settings.reduce`。原断言失败时场景直接切到终态，不能据此加长透明间隔。保留未跟踪的收藏模块和测试，不改个人存档。
+
+## 2026-12-30 · 资源收藏馆与旋转柜（历史，本地验收通过）
+
+1. **当前总目标与验收标准**：从第七个导航入口打开收藏馆，能增删改查网站、论文、视频、工具，筛选、待读状态、列表和旋转柜双向联动，桌面键盘与手机触控均可用，兼容旧备份与手动同步。
+2. **已完成改动清单**：
+   - 接续已有 `index.html`、`src/main.js` 的 `route/render/saveForm`、`src/ui.js` 的 `editForm/compareSnapshots`、`src/style.css`、`src/library-view.js` 的 `mountLibrary`、`src/library-rotor.js` 的 `mountRotor` 和 `src/library-rotor.css`。`src/data.js` 的 `resourceLink/resourceTags/validate`、`src/demo.js` 和 `src/sync.js` 已接入收藏、8 条演示及空覆盖保护。
+   - 本轮在 `saveForm` 按首次保存日记收藏，编辑保留原日期，去掉 `editForm` 隐藏日期；`mountLibrary` 保留标签焦点和切换已读时的列表位置，超高条目定位到标题，窄屏点列表定位到柜面，保留浏览器组合键。`src/style.css` 放大手机确认区。完善 `tests/library.mjs` 及 `README.md`、`docs/OBSERVATORY.md`、`supabase/README.md`；此前的 `tests/resources.test.js`、`tests/sync.test.js`、`tests/browser.mjs`、`tests/growth.mjs` 和 `tests/cloud.mjs` 已纳入回归。
+3. **已运行验证与真实结果**：修前复现新增误记前一天、`Alt+Left must allow browser navigation`、标签焦点回到 BODY、列表跳回顶部、手机定位后柜面仍在屏外、删除确认仅 28×21 px，另纠正测试 `Element is not a <select> element`。修后 `npm run verify` 退出 0，139/139 单测、1696 模块构建、18 组浏览器回归含模拟云端和差异检查通过，仅换行提示，见 `.work/library-verify.log`。`node .work/library-layout.mjs first` 320～1920 px 共 12 档明暗双主题、312 次命中及 42 条合成记录联动通过；`node .work/library-formqa.mjs` 六档 102 次命中无失败或尺寸告警，`node .work/library-formqa-key.mjs`、`node .work/library-formqa-scroll2.mjs` 键盘及超高条目复现通过。未测实体手机或真实云端。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地演示 `http://127.0.0.1:4317/?demo=1#library`，截图 `.work/library-first-1440-light.png`、`.work/library-first-390-light.png`、`.work/library-first-320-dark.png`。待使用反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：保留未跟踪的收藏、同步、知识库与回归文件，勿覆盖个人存档。演示不持久化，双窗口需隔离普通页面。旧档可缺 `resources`，按空收藏对比；同一链接不能另存两次。抽屉标题开始横滑时子元素会失去隐式指针捕获，只有柜体自身丢失捕获才停止拖动。第二邮箱验证继续暂缓。
+
+## 2026-12-30 · ① 专注小结与 ② 快捷复习日期（本地验收通过）
+
+1. **当前总目标与验收标准**：专注到点先归档，完成提示和每条专注档案都可写小结；可独立或合并完成原任务、写随记、安排一次复习、建明日待办。待复习任务能快捷改期，到期进入首页；手机可操作，跨窗口冲突保留草稿。
+2. **已完成改动清单**：`src/data.js` 的 `reviewIntervals/applyRecap` 校验专注和关联任务、计算日期、阻止重复复习；`src/main.js` 的 `finishDue/openRecap/updateReviewDate/saveForm/route/closeDialog` 和 `review-date` 接入完成提示、跨日预览及保存时的退出保护；`src/ui.js` 的 `entries/recapForm/taskFlags`、`src/style.css` 提供逐轮入口、表单和手机触控区。补 `tests/logic.test.js`、`tests/study.mjs`、`tests/journey.mjs`、`tests/periods.mjs`，更新 `README.md`、`docs/OBSERVATORY.md`。
+3. **已运行验证与真实结果**：修前复现保存中 Esc 出现放弃提示、两窗口生成两条同日复习、计时中历史入口 0/2、手机完成提示按钮 39×19.5 px。修后 `npm run verify` 退出 0，133/133 单测、1693 模块构建、17 组浏览器回归及差异检查通过（仅换行提示，`.work/recap-verify.log`）。`node .work/recap-pair.mjs` 隔离同源双窗口跨年后保留 1 次专注、两份补记和原草稿、仅 1 条复习。`node .work/recap-qa.mjs` 与 `node .work/recap-mobile-long.mjs` 检查 320/390/1440 明暗两色，84 + 78 次命中通过；手机按钮 44×44 px，320×640 下普通小结可滚动 83 px 到底。未验实体手机或真实云端。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机演示 `http://127.0.0.1:4317/?demo=1#focus` → 已完成的专注 → 写小结，截图 `.work/recap-focus-390-light.png`、`.work/recap-task-390-light.png`。本地验收已完成，待体验反馈；未提交、推送或部署。
+5. **关键约束与已排雷结论**：复习从今天起选 1、3、7 或 14 天，只安排一次。小结遇同日、同内容、同来源的未完成复习会保留表单，改选「不安排」可保存其他内容。演示页不持久化，跨窗口测试用隔离普通页面。保留以下未提交改动和未跟踪文件，暂缓第二邮箱验证，不触碰个人存档。
+
+## 2026-12-30 · 首页、云端同步和「加入今日」视觉精修（本地验收通过）
+
+1. **当前总目标与验收标准**：390×844 演示首页四卡完整露出，「接着学」操作保留 44 px 高度；明暗主题下同步差异、覆盖方向与保存位置清晰，320×640 可完成对比和确认。
+2. **已完成改动清单**：`index.html`、`src/ui.js` 的 `dashboard/cloudDifference/cloudForm/editForm`、`src/style.css` 调整首页快捷入口、窄屏学习条、差异三栏、警告和保存位置；`src/main.js` 的 `openStudyTask/syncCloud` 区分知识库入口，确认页分开展示账号、覆盖方向和影响，默认聚焦取消。`tests/browser.mjs`、`tests/cloud.mjs` 补遮挡、触控、覆盖提示和焦点回归。
+3. **已运行验证与真实结果**：修前复现卡片被遮 25.06 px 和五个同步按钮不足 44 px。`npm run verify` 退出 0，130/130 单测、1693 模块构建、17 组浏览器检查及差异检查通过，日志 `.work/visual-polish-verify.log`。`node .work/visual-home.mjs third` 八档明暗、长文及专注 432 次命中，390×844 学习条 161→106 px，卡片距导航 73 px；320×640 首屏完整一排。`node .work/polish-forms.mjs final` 模拟账号 66 个弹窗场景、354 次命中，均无溢出或遮挡，320×640 保护页额外滚动 106→0 px。未验真机或真实云端。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本机预览 `http://127.0.0.1:4317/?demo=1`；对照图 `.work/polish-home-compare.png`、`.work/polish-dialogs.png`。本轮本机验收已完成，待用户观感反馈，未提交、推送或部署。
+5. **关键约束与已排雷结论**：演示不显示云端入口，弹窗截图来自隔离构建与模拟账号。保留下节的未提交功能和未跟踪文件，第二邮箱验证继续暂缓，不动个人存档。
+
+## 2026-12-30 · 同步保护与恢复点、知识库账号归属、首页行动与专注（本地验收通过）
+
+1. **当前总目标与验收标准**：空白或只有示例的存档不能覆盖有个人记录的存档；可对比差异并从本机恢复；知识库「加入今日」能选对已打开的账号副本；首页可直达今日和逾期清单，返回专注不重启计时。用户已暂缓另一邮箱验证。
+2. **已完成改动清单**：
+   - `src/sync.js` 的 `syncSummary` 按类型、ID 和内容比较，保留无 ID 的重复专注；`src/storage.js` 的 `backupCloud/readBackup/saveSnapshot` 按项目和账号分开保存上传前的云端、覆盖前的本机副本。`src/main.js` 的 `openCloud/syncCloud/cloudHistory/restorePoint/applyCloud` 和 `src/ui.js` 的 `cloudForm` 接入对比、阻止空覆盖、确认与本机恢复。已阻止重复恢复相同内容挤掉有用的恢复点。
+   - `src/study-target.js` 的 `shareStudyTarget/studyTargets` 识别同项目已打开的账号副本；`src/main.js` 的 `openStudyTask/saveStudyTask` 和 `src/ui.js` 的 `editForm` 接入单账号默认、多账号必选、短编号与本机选项；保存前重新核对目标和草稿。
+   - `index.html`、`src/ui.js` 的 `studyStrip/homeDashboard/dashboard`、`src/main.js` 的 `show-list` 和点击处理、`src/style.css`：今日和逾期快捷入口、重要待办优先、当前专注倒计时及返回链接。同步 `README.md`、`supabase/README.md`、`tests/cloud.mjs`、`tests/recovery.mjs`、`tests/study.mjs`、`tests/sync.test.js`。
+3. **已运行验证与真实结果**：新增回归复现 `identical restore can destroy the previous recovery point`、`masked accounts must be distinguishable`、放弃草稿后仍写入、`returning at expiry started a new timer`，修后通过。`npm run verify` 退出 0：130/130 单测，1693 模块构建，17 组浏览器回归含模拟云同步和恢复点隔离/回滚，差异检查仅换行提示；日志 `.work/terminal-123-verify.log`。隔离 Edge 首页 8 档宽度 × 明暗共 64 次命中通过；`node .work/123-qa.mjs` 用模拟服务独立构建，320/390/1440 × 明暗共 36 个弹窗状态、180 次命中通过。本机 4317 已重启，演示首页 200、可进入当前专注。未验真机、真实邮件或真实云端读写。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。三项本机验收已完成，未提交、推送或部署。演示 `http://127.0.0.1:4317/?demo=1`，截图 `.work/123-home-1440-light.png`、`.work/123-guard-320-light.png`、`.work/123-target-320-light.png`。如需发布按 `docs/DEPLOY.md` 另行操作。
+5. **关键约束与已排雷结论**：保留未跟踪 `src/study-target.js`、`src/sync.js`、`tests/recovery.mjs`、`tests/sync.test.js`。演示不连接云端。账号选择依赖 Web Locks，未检测到已打开的副本时提示保存到本机；不传登录凭据。恢复只写本机账号副本，每种恢复点各留最近一份，不自动上传。不要上传或覆盖个人存档，也不要在真实库跑测试 SQL。下方为此前上线记录。
+
+## 2026-12-30 · 上线收尾：默认回跳已指向正式站，真实邮件待验
+
+1. **当前总目标与验收标准**：确认 `personal / rysta-digital-terminal` 的 Supabase Authentication → URL Configuration → Site URL 指向 `https://rysta-terminal.pages.dev/`，并将配置核对与真实邮件回跳实测分别记录。
+2. **已完成改动清单**：仅更新 `HANDOFF.md`。已核对 `.work/sb-project-ref.txt` 与 `.env.local` 的项目域一致，`src/supabase.js` 的 `signUp` 没有指定回跳地址。未改应用、远程配置或个人存档。
+3. **已运行验证与真实结果**：`git status --short --branch --untracked-files=all` 为 `master...origin/master`、仅 `M HANDOFF.md`。对目标项目的 `/auth/v1/verify` 用无效注册确认链接做一次 GET，不带 `Referer` 或 `redirect_to`，不跟随跳转，收到 `303`、`otp_expired`，`Location` 去除错误参数后为 `https://rysta-terminal.pages.dev/`。这是运行时默认回跳的证据。另用隔离无头 Edge 访问正式站，模拟错误与成功两种片段，均 HTTP 200、回首页、清除片段、提示密码登录，保持未登录，无外部请求或页面异常。未直接读取控制台字段：打开交互式 Edge 被 `blocked by policy` 拒绝，官方 CLI `config diff` 报 `Access token not provided`。未发信、未验证真实确认成功或第二个账号，未重跑全套应用回归。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。如需直接核对字段，请用户在 Edge 打开目标项目 Authentication → URL Configuration 并完成登录，再只读核对 Site URL。真实邮件验收需用户用独立测试邮箱在正式站注册，点击新收到的确认链接并核对落点、能否用密码登录；无需提供链接或密码。
+5. **关键约束与已排雷结论**：公开 Auth settings 不返回 Site URL。`src/main.js` 的 `emailReturn` 对错误和成功片段均提示登录，不能据此判断邮箱已验证。不要执行写死旧句柄的 `.work/sb-ui.ps1`，不要输出登录信息、密钥，不上传或覆盖个人存档，不重复部署、建表或在真实库跑 `supabase/test.sql`。云端上次核对版本 3、14 条，可能变化。
+
+## 2026-12-30 · 终端 v0.3.0 与知识库已上线，线上联动验证通过
+
+1. **当前总目标与验收标准**：用户已发布两站，确认正式域名可打开，知识库「加入今日」能取消、保存、刷新、回到对应小节，终端接通原 Supabase 项目并正常提供 GitHub 日历。
+2. **已完成改动清单**：终端 `master` / `origin/master` / `v0.3.0` 均为 `975842f`；知识库 `C:\Users\Rysta\Documents\deepseek-harness\default-workspace\c-kb` 的 `main` / `origin/main` 为 `15058ba`，含 `540ddaf` 的「加入今日」。用户已上线，本轮仅核验和更新 `HANDOFF.md`，未改源代码、重新部署或修改远程配置。
+3. **已运行验证与真实结果**：`gh run list`、`gh run view 52682859526`：主分支 `52682851843` 和标签 `52682859526` 成功，标签 verify、deploy 及实际部署步骤均成功；`gh variable list` 确认两项仓库变量存在。隔离 Edge 直接访问 `https://rysta-terminal.pages.dev/`，1440/390 均 HTTP 200、版本 0.3.0、无横向溢出或页面异常，云端同步显示未登录且能打开登录表单。正式构建与本机项目配置匹配，线上来源访问 Auth settings 200，邮箱注册登录与确认已启用；`/api/github-calendar?user=be-lu-ga&year=2026` 为 200 JSON 且有内容。用内存调整的 `.work/p1-bridge.mjs` 直连 `https://rysta.pages.dev` 和终端，移除全部本机映射，1440 浅色按键长按、320 深色线代特征向量，两组预填、取消、保存、刷新、返回原文定位都通过，桌面站内往返通过。未用个人账号测试正式站上传下载，未验证真实邮件回跳、第二账号或真机；未重跑本地全套。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。如继续上线收尾，先只读核实 Supabase → Authentication → URL Configuration 的 Site URL 是否为 `https://rysta-terminal.pages.dev/`，上次确认是本机，公开 Auth settings 没有该字段。已有账号在正式站首次使用时先对比，再按用户选择下载云端。后续可用独立第二测试账号验隔离，或按用户意愿增加空存档覆盖保护。
+5. **关键约束与已排雷结论**：网页抓取快照仍列 0.2.2，实际正式域名 Edge 和 Actions 均已核实 0.3.0。下方「仅本机配置、线上另行安排」已过时。两站不要重复发布。云端上次核对为版本 3、14 条记录，可能变化，禁止用新浏览器的空存档覆盖。不要读取、打印登录凭据或复用旧窗口号；不要在真实库执行测试 SQL。保留知识库 `.out/` 未跟踪文件。
 
 ## 2026-12-30 · 真实账号同号双窗口同步通过，云端已恢复为版本 3
 
