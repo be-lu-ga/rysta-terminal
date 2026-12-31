@@ -92,18 +92,19 @@ async function checkPeriodPosition(page) {
   const bar = page.locator('#panel .panel-controls')
   const side = await bar.boundingBox()
   for (const opening of [true, false]) {
-    await bar.evaluate(el => {
-      window.periodPath = []
+    const target = opening ? '#world.reading[data-card=open]' : '#world[data-card=closed]:not(.reading)'
+    const sample = await bar.evaluateHandle((el, target) => {
       const row = document.querySelector('.entries > .slip')
       const source = row.getBoundingClientRect()
       const card = document.querySelector('#cassette')
       const buttons = [...el.querySelectorAll('button:enabled, input')]
-      const sample = () => {
+      return () => {
         const box = el.getBoundingClientRect()
         const sheet = card.getBoundingClientRect()
         const gap = source.left - sheet.x - sheet.width / 2
         const face = document.querySelector('.transfer-face')?.getBoundingClientRect()
-        window.periodPath.push({ x: box.x, y: box.y, width: box.width, height: box.height, scroll: el.closest('#panel').scrollLeft,
+        return { x: box.x, y: box.y, width: box.width, height: box.height, scroll: el.closest('#panel').scrollLeft,
+          done: !!document.querySelector(target),
           origin: face?.width ? face.x : null,
           expanding: face && face.width > source.width + 10 && face.width < 470 &&
             face.x < source.x - 20 && Math.abs(face.x - sheet.x) < 2 && Math.abs(face.width - sheet.width) < 2,
@@ -112,18 +113,20 @@ async function checkPeriodPosition(page) {
           live: buttons.every(button => {
             const r = button.getBoundingClientRect()
             return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-          }) })
+          }) }
       }
-      sample()
-      window.periodFrame = setInterval(sample, 16)
-    })
+    }, target)
+    const read = () => sample.evaluate(fn => fn())
+    const path = [await read()]
     if (opening) await page.locator('.slip > [data-act=extract]').first().press('Enter')
     else await page.keyboard.press('Escape')
-    await page.waitForSelector(opening ? '#world.reading[data-card=open]' : '#world[data-card=closed]:not(.reading)')
-    const path = await page.evaluate(() => {
-      clearInterval(window.periodFrame)
-      return window.periodPath
-    })
+    // Advance one scene frame, then read its DOM before the next frame can run.
+    for (let ms = 0; ms < 2000 && !path.at(-1).done; ms += 16) {
+      await page.clock.runFor(16)
+      path.push(await read())
+    }
+    await sample.dispose()
+    assert.ok(path.at(-1).done, `pickup did not reach ${target} within 2s of scene time`)
     assert.deepEqual(await bar.boundingBox(), side, 'the date controls left the upper right corner')
     assert.ok(path.every(p => Object.keys(side).every(key => Math.abs(side[key] - p[key]) < 1)),
       'the date controls moved during pickup')
@@ -139,6 +142,7 @@ export async function periodMotion(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' })
   page.setDefaultTimeout(20000)
   try {
+    await page.clock.install({ time: new Date('2026-12-31T19:00:00') })
     await page.addInitScript(() => {
       const proto = WebGL2RenderingContext.prototype
       const draw = proto.drawElementsInstanced
@@ -183,7 +187,9 @@ export async function periodMotion(browser, url) {
     assert.equal(await page.textContent('.rotor-time .time-left'), '25:00')
     await page.click('nav a[href="#tasks"]')
     await page.waitForSelector('#world[data-form=mobius][data-fold=done]')
+    await page.clock.pauseAt(new Date('2026-12-31T20:00:00'))
     await checkPeriodPosition(page)
+    await page.clock.resume()
     // A low but clickable header should not pull the rest of its row into view on pickup.
     await page.setViewportSize({ width: 920, height: 600 })
     const low = page.locator('.slip > [data-act=extract]').nth(3)

@@ -1554,6 +1554,34 @@ test('backup validation rejects invalid knowledge links even on archived session
     }
   }
 })
+test('home prioritizes real overdue work, then important tasks, study progress and ordinary work', () => {
+  const d = fresh(date)
+  const source = 'https://rysta.pages.dev/learn/example#one'
+  const task = (id, fields) => ({ id, text: id, date, done: false, important: false, ...fields })
+  const ordinary = task('ordinary')
+  const study = task('study', { source })
+  const important = task('important', { important: true })
+  const late = task('late', { date: '2026-12-30', review: true })
+  const oldest = task('oldest', { date: '2026-12-29', source: `${source}-other` })
+  d.tasks.push(ordinary, study, important, late, oldest, task('future', { date: '2027-01-01', important: true }))
+  d.notes.unshift({ id: 'note', date, text: '上次进度', source })
+  const next = () => dailyActions(d, date).next
+  const before = structuredClone(d)
+  assert.equal(next()?.task?.id, oldest.id)
+  assert.equal(next().source, oldest.source)
+  assert.equal(next().note, undefined)
+  assert.deepEqual(d, before)
+  for (const row of [oldest, late, important, study, ordinary]) {
+    assert.equal(next().task.id, row.id)
+    assert.equal(next().source, row.source)
+    if (row === study) assert.equal(next().note.id, 'note')
+    row.done = true
+  }
+  assert.equal(next().task, undefined)
+  assert.equal(next().source, source)
+  d.notes.shift()
+  assert.equal(next(), null)
+})
 test('study resume prefers an active task, then today, recent focus and the latest overdue date', () => {
   const d = fresh(date)
   assert.equal(studyResume(d, date), null)

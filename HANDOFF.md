@@ -1,5 +1,29 @@
 # Rysta 的数字终端 · Project Observatory 交接
 
+## 2026-12-31 · 逾期改期、专注沉浸、首页天气与今日运势（本地生产验收通过）
+
+1. **当前总目标与验收标准**：首页逾期任务可改期和撤销，专注运行中空闲 5 秒淡化周边，时钟下可查天气、切换城市和阅读今日运势。窄屏可点、跨日更新、演示隔离。
+2. **已完成改动清单**：`src/main.js`、`src/ui.js` 接入改期、撤销和沉浸，`src/daily.js`、`src/weather.js`、`index.html`、`src/style.css` 接入天气和每日签。续接修复撤销后焦点落到 BODY、刷新后自动聚焦重置键导致不沉浸、横屏滚离计时器时档案仍淡化、长城市名挤掉天气描述。补 `tests/study.mjs`、`tests/immersion.mjs`、`tests/daily.mjs` 回归及 `README.md`。
+3. **已运行验证与真实结果**：最终 `npm run verify` 退出 0，154/154 单测、1702 模块构建、工作台和 20 组生产浏览器检查、差异检查通过，见 `.work/p1-workspace-verify.log`。`.work/reschedule-focus.mjs` 两档键盘焦点与命中、`.work/daily-narrow.mjs` 九档布局与触控均通过。整站回归使用模拟天气，真实天气联调见上一轮简报，未测实体手机。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地验收完成，预览 `http://127.0.0.1:4317/?demo=1`。未提交、推送或部署。
+5. **关键约束与已排雷结论**：天气默认北京，城市偏好只存本地，演示页不读写偏好；测试窄屏要覆盖双字运势。改期后焦点回「逾期」，撤销后回原任务的对应按钮。保留已有工作树和未跟踪文件，不动个人存档、云端和只读参考目录。
+
+## 2026-12-31 · P0 首页主操作与跨页快速记录（本地生产验收通过）
+
+1. **当前总目标与验收标准**：首页概览仅突出一个主操作，按专注状态与到期待办推荐；各页可快速记录，关闭后不丢输入、不改变原页面，窄屏命令栏正确归位。
+2. **已完成改动清单**：`src/data.js` 的 `dailyActions/studyResume` 优先当前专注，再按非示例待办最早到期日、重要性、学习进度选取。`src/ui.js` 的 `studyStrip/dashboard`、`src/style.css`、`index.html` 调整首页主操作和命令栏。`src/main.js` 的 `focusTask/quickCapture/restoreCommand/saveForm` 及键盘处理支持跨页记录、随记快捷保存和窄屏归位。回归见 `tests/logic.test.js`、`tests/study.mjs`、`tests/journey.mjs`、`tests/assistant.mjs`。本次续接核对产物并同步 `README.md`、本交接；保留下节 `tests/periods.mjs` 修复。
+3. **已运行验证与真实结果**：`.work/p0-ui-verify.log` 复现 `command bar left the footer on tasks`（`0 !== 1`），修后 `.work/p0-ui-verify-2.log` 通过。已核对最终 `npm run verify` 日志 `.work/p0-final-verify.log`：151/151 单测、1700 模块构建、工作台和 18 组生产浏览器检查全部通过。续接用 Vite `build({build:{write:false}})` 比对 `dist/`：13 个构建文件名与日志吻合，连同 4 个静态文件，17/17 与磁盘内容逐字节一致，无增删。`git diff --check` 通过，仅有换行提示。未重复跑全套浏览器，未验实体设备。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。本地 P0 验收完成，未提交、推送或部署。演示 `http://127.0.0.1:4317/?demo=1`，可在任务卡打开时按 `/` 记录，再按 `Esc` 返回原卡。
+5. **关键约束与已排雷结论**：窄屏工具栏会移到 `.stage`，命令栏必须放回页脚 `.signature` 之后。收藏页保留 `Ctrl+K` / `⌘K` 搜索；输入法组字、编辑表单和已有弹窗不应被快速记录打断。保留原工作树、个人存档和云端，`_research/` 只读。
+
+## 2026-12-31 · v0.4.1 拾取测试时钟修复（本地通过）与下一步体验建议
+
+1. **当前总目标与验收标准**：让慢速 CI 也能检查任务旁展开、卡片过渡和日期栏位置及命中，保留应用动画与原断言；后续体验方向仅供用户选择。
+2. **已完成改动清单**：仅修改 `tests/periods.mjs` 和本交接。`periodMotion` 在导航前安装 Playwright 时钟，进入任务后暂停，检查后恢复。`checkPeriodPosition` 用 `evaluateHandle` 保留起点及控件，按键后每次 `page.clock.runFor(16)` 再读取 DOM，按开卡/收卡目标停止，2 秒虚拟时间内未到达则失败。移除 `setInterval` 和页面全局采样状态。未改 `src/`。
+3. **已运行验证与真实结果**：`.work/ci-master-041.log` 的原报错是 `the sheet did not unfold beside the visible task`。`node .work/period-slow.mjs 90 before` 在原版复现，任务旁展开采样为 0；修后 `node .work/period-slow.mjs` 和 `node .work/period-slow.mjs 90` 均通过，正常/每帧阻塞 90ms 各采到开卡 51 次（任务旁 5 次）、收卡 32 次。最终 `npm run verify` 退出 0：150/150 单测、1700 模块构建、主页与 18 组生产浏览器检查、差异检查通过，见 `.work/period-clock-verify.log`。未在远程 CI 复跑，未提交、推送或部署。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`，再看 `git diff -- tests/periods.mjs`，保留已完成的本地修复。用户最新问「下一步怎么优化使用体验」，建议优先让首页已有「今日行动」「接着学」只突出一项主要操作，按专注状态和任务优先级调整；仅为建议，未授权实施。用户确认后先核对 `src/ui.js` 的 `studyStrip/homeDashboard/dashboard` 与 `src/data.js` 的 `dailyActions/studyResume`，避免重复建设。
+5. **关键约束与已排雷结论**：拾取由 `src/scene.js` 的 rAF 和 `src/engine/motion.js` 的 `createPickup` 按 dt 积分驱动，并无可 seek 的 WAAPI 对象。不要在暂停时钟后先等动画终点，也不要放松断言。下节 master run 失败是修复前的历史；线上 v0.4.1 的 tag 部署已成功，不要重打旧 tag。`.work/period-slow.mjs` 为本地忽略的诊断脚本，`before` 读取 HEAD，仅在该提交仍为旧版时可用。保留个人存档、云端和只读 `_research/`。
+
 ## 2026-12-31 · v0.4.1 发布上线（终端）
 
 1. **当前总目标与验收标准**：把工作区全部改动发布到 https://rysta-terminal.pages.dev/ 并由 tag 触发的 GitHub Actions 完成生产部署。

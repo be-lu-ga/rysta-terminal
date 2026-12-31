@@ -13,10 +13,16 @@ export const sessionMinutes = sessions => sessions.reduce((n, s) => n + s.minute
 
 export function dailyActions(data, date) {
   const open = pending(data, date).sort((a, b) => a.date.localeCompare(b.date))
+  const first = open.find(t => !t.sample)
+  const due = open.filter(t => !t.sample && t.date === first?.date)
+  const important = due.filter(t => t.important)
+  const candidates = important.length ? important : due
+  const study = studyResume(data, date, candidates)
   return {
     today: open.filter(t => t.date === date),
     overdue: open.filter(t => t.date < date),
-    review: open.filter(t => t.review)
+    review: open.filter(t => t.review),
+    next: study?.active || study?.task || !candidates.length ? study : { task: candidates[0] }
   }
 }
 
@@ -29,6 +35,19 @@ export function shiftPeriod(unit, anchor, step) {
     d.setDate(Math.min(n, d.getDate()))
   } else d.setDate(d.getDate() + step * (unit === 'week' ? 7 : 1))
   return d.getFullYear() >= 1 && d.getFullYear() <= 9999 ? day(d) : null
+}
+
+export function checkInDates(saved) {
+  if (Array.isArray(saved)) return new Set(saved.filter(validDate))
+  // The old format retained only the last streak. Bound its length before expanding it.
+  const dates = new Set()
+  if (!validDate(saved?.date) || !Number.isInteger(saved.days) || saved.days < 1 || saved.days > 36600) return dates
+  let date = saved.date
+  for (let i = 0; i < saved.days && date; i++) {
+    dates.add(date)
+    date = shiftPeriod('day', date, -1)
+  }
+  return dates
 }
 
 export function periodRange(unit, anchor) {
@@ -132,19 +151,21 @@ export function resourceTags(value) {
   return tags
 }
 
-export function studyResume(data, date) {
+export function studyResume(data, date, candidates = data.tasks) {
   const { tasks, timer } = data
+  const active = timer.until > 0 || timer.remaining < timer.minutes * 60000
+  const current = active && tasks.find(r => r.id === timer.taskId)
+  if (active && !current?.source) return { task: current, active }
   const linked = new Map(tasks.filter(r => r.source).map(r => [r.id, r]))
-  const current = linked.get(timer.taskId)
-  const active = !!current && (timer.until > 0 || timer.remaining < timer.minutes * 60000)
   const recent = rows => rows.filter(r => r.source && r.date <= date).sort((a, b) => b.date.localeCompare(a.date))
   const notes = recent(data.notes)
   const sessions = recent(data.sessions.map(r => !r.source && linked.has(r.taskId)
     ? { ...r, source: linked.get(r.taskId).source } : r))
-  const open = recent(tasks.filter(r => !r.done))
+  const open = recent(candidates.filter(r => !r.done))
+  const eligible = new Set(open)
   const last = sessions.find(r => {
     const t = linked.get(r.taskId)
-    return t && !t.done && t.date === open[0]?.date && t.source === r.source
+    return eligible.has(t) && t.date === open[0].date && t.source === r.source
   })
   const task = active ? current : linked.get(last?.taskId) || open[0]
   const latest = notes[0] && (!sessions[0] || notes[0].date >= sessions[0].date) ? notes[0] : sessions[0]

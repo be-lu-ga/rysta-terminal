@@ -15,12 +15,15 @@ import { cloudChecks } from './cloud.mjs'
 import { periodChecks, periodMotion, zoomFilters } from './periods.mjs'
 import { metalChecks } from './metal.mjs'
 import { specimenChecks } from './specimen.mjs'
+import { immersionChecks } from './immersion.mjs'
+import { dailyChecks, weatherFixture } from './daily.mjs'
 
 const url = process.env.BASE_URL || 'http://127.0.0.1:4317/'
 const browser = await chromium.launch({
   ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'msedge' }),
   args: ['--enable-unsafe-swiftshader']
 })
+browser.on('context', context => context.route('https://api.open-meteo.com/**', weatherFixture))
 const errors = []
 
 async function open(viewport, hash = '', mobile = false) {
@@ -517,7 +520,7 @@ try {
 
   assert.deepEqual(errors, [])
   console.log('Workspace, lazy 3D, zoom, blueprint, survey, pickup, focus and mobile layout passed')
-  for (const check of [metalChecks, specimenChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, libraryChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
+  for (const check of [dailyChecks, metalChecks, specimenChecks, immersionChecks, periodChecks, periodMotion, zoomFilters, editing, journey, studyChecks, libraryChecks, gestures, ledgerChecks, assistantChecks, smartCaptureChecks, reviewChecks, growthChecks, growthFallback, storageChecks, cloudChecks]) {
     await check(browser, url)
     console.log(`${check.name} passed`)
   }

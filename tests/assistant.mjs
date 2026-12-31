@@ -162,6 +162,8 @@ export async function smartCaptureChecks(browser, url) {
     await page.waitForSelector('body[data-view=home]')
     const before = await saved()
     const query = page.locator('#query')
+    await quickCapture(page)
+    assert.deepEqual(await saved(), before)
     for (const [input, kind, text, amount, category] of [
       ['今天中饭花了十八块五', 'expenses', '中饭', '18.5', '餐饮'],
       ['点了2杯奶茶共26元', 'expenses', '2杯奶茶', '26', '餐饮'],
@@ -215,15 +217,25 @@ export async function smartCaptureChecks(browser, url) {
     await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('任务'))
     assert.ok((await saved()).tasks.some(row => row.text === '整理项目文档'))
 
+    await page.click('nav a[href="#focus"]')
+    await page.waitForSelector('body[data-view=focus]')
+    await page.keyboard.press('/')
     await query.fill('今天的实验观察：波形有噪声')
     await query.press('Enter')
-    await page.waitForSelector('#editor form[data-kind="notes"]')
-    assert.equal(await page.inputValue('#editor textarea'), '今天的实验观察：波形有噪声')
-    await page.click('#editor [type=submit]')
+    const note = page.locator('#editor form[data-kind=notes] textarea')
+    await note.press('End')
+    await note.press('Enter')
+    await page.keyboard.insertText('明日复测')
+    assert.equal(await note.inputValue(), '今天的实验观察：波形有噪声\n明日复测')
+    await note.press('Control+Enter')
     await page.locator('#editor').waitFor({ state: 'hidden' })
     await page.waitForFunction(() => document.querySelector('#toast')?.textContent.includes('已保存'))
-    assert.ok((await saved()).notes.some(row => row.text === '今天的实验观察：波形有噪声'))
+    assert.equal((await saved()).notes[0].text, '今天的实验观察：波形有噪声\n明日复测')
+    assert.equal(await page.getAttribute('body', 'data-view'), 'focus')
+    assert.equal(await query.inputValue(), '', 'saved note still in the command bar')
+    assert.ok(await query.isHidden(), 'the command bar covered the focus scene after saving')
 
+    await page.keyboard.press('/')
     await query.fill('电阻 0')
     await query.press('Enter')
     await page.waitForSelector('#editor form[data-kind="capture"]')
@@ -234,4 +246,55 @@ export async function smartCaptureChecks(browser, url) {
   } finally {
     await page.close()
   }
+}
+
+async function quickCapture(page) {
+  const query = page.locator('#query')
+  const open = async (key = '/') => {
+    await page.keyboard.press(key)
+    assert.ok(await query.evaluate(el => el === document.activeElement), `quick capture unavailable at ${page.url()}`)
+  }
+  const text = '明天整理实验报告'
+  await page.dispatchEvent('body', 'keydown', { key: '/', isComposing: true })
+  assert.ok(!await query.evaluate(el => el === document.activeElement), 'shortcut interrupted IME composition')
+  await open()
+  assert.equal(await query.inputValue(), '')
+  await query.fill(text)
+  await page.keyboard.press('Escape')
+  for (const view of ['tasks', 'focus', 'expenses', 'notes', 'library', 'growth']) {
+    await page.click(`nav a[href="#${view}"]`)
+    await page.waitForSelector(`body[data-view=${view}]`)
+    if (view === 'tasks') {
+      await page.waitForSelector('#world[data-intro=done]')
+      await page.locator('.slip > [data-act=extract]').first().press('Enter')
+      await page.waitForSelector('#world[data-card=open]')
+    }
+    await open()
+    assert.equal(await query.inputValue(), text)
+    await page.keyboard.press('Escape')
+    assert.equal(await page.getAttribute('body', 'data-view'), view)
+    assert.equal(await page.locator('footer #command').count(), 1, `command bar left the footer on ${view}`)
+    if (view === 'tasks') assert.equal(await page.getAttribute('#world', 'data-card'), 'open')
+    if (view === 'library') {
+      await page.keyboard.press('Control+k')
+      await page.keyboard.press('/')
+      assert.equal(await page.inputValue('#library-search'), '/', 'shortcut intercepted a search')
+      await page.click('.library-scale [data-index]')
+      await page.keyboard.press('/')
+      assert.ok(await page.isHidden('#editor'))
+      await page.keyboard.press('Escape')
+    } else if (view === 'tasks') {
+      await open('Control+k')
+      await query.press('Enter')
+      assert.equal(await page.inputValue('#editor [name=text]'), '整理实验报告')
+      await page.locator('#editor [type=submit]').focus()
+      await page.keyboard.press('/')
+      assert.ok(await page.isVisible('#editor form[data-kind=capture]'), 'shortcut replaced a draft')
+      await page.keyboard.press('Escape')
+    }
+  }
+  await page.click('nav a[href="#home"]')
+  await page.waitForSelector('body[data-view=home]')
+  await open('Meta+k')
+  assert.equal(await query.inputValue(), text)
 }

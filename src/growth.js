@@ -49,7 +49,7 @@ export function calendarDays(year) {
   return days
 }
 
-const counters = () => ({ count: 0, tasks: 0, done: 0, minutes: 0, notes: 0, cents: 0, active: 0 })
+const counters = () => ({ count: 0, tasks: 0, done: 0, minutes: 0, notes: 0, cents: 0, active: 0, checkins: 0 })
 
 // Candidates arrive in calendar order. Keep the earliest example when records tie.
 function recordHigh(best, candidate, key) {
@@ -101,9 +101,16 @@ export function contributionReport(values, year) {
   return summarize(days, year)
 }
 
-export function annualReport(data, year, today, demo = false) {
+export function annualReport(data, year, today, demo = false, checkIns = []) {
   const days = new Map(), previous = counters()
   const before = `${String(year - 1).padStart(4, '0')}-12`
+  let allCheckins = 0
+  for (const date of checkIns) {
+    if (date > today) continue
+    allCheckins++
+    if (date.startsWith(before)) previous.checkins++
+    if (Number(date.slice(0, 4)) === year) days.set(date, { ...counters(), checkins: 1, records: [] })
+  }
   const names = new Map(data.tasks.map(t => [t.id, t.text]))
   const leaders = Array.from({ length: 12 }, () => new Map())
   for (const kind of ['tasks', 'sessions', 'expenses', 'notes']) {
@@ -140,12 +147,12 @@ export function annualReport(data, year, today, demo = false) {
   report.months.forEach((month, i) => {
     month.leaders = [...leaders[i].values()].sort((a, b) => b.minutes - a.minutes)
   })
-  return { ...report, previous }
+  return { ...report, previous, allCheckins }
 }
 
 const showcaseCounts = [12, 28, 18, 42, 24, 36, 87, 31, 16, 54, 72, 45]
 
-export function growthShowcaseReport(year, today) {
+export function growthShowcaseReport(year, today, checkIns) {
   const tasks = [], sessions = [], expenses = [], notes = []
   const monthDate = (month, index) =>
     `${year}-${String(month + 1).padStart(2, '0')}-${String(3 + index % 24).padStart(2, '0')}`
@@ -184,6 +191,6 @@ export function growthShowcaseReport(year, today) {
       })
     }
   }
-  const report = annualReport({ tasks, sessions, expenses, notes }, year, today, true)
+  const report = annualReport({ tasks, sessions, expenses, notes }, year, today, true, checkIns)
   return { ...report, previous: null }
 }

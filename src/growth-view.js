@@ -6,7 +6,8 @@ import { esc, icon, hydrate, labels } from './ui.js'
 const login = 'be-lu-ga'
 const metrics = {
   count: ['活动', '次', '#50af89'], done: ['完成任务', '项', '#a3c84a'],
-  minutes: ['专注', '分钟', '#ff893e'], notes: ['随记', '篇', '#e680a8'], cents: ['支出', '', '#4db7ce']
+  minutes: ['专注', '分钟', '#ff893e'], notes: ['随记', '篇', '#e680a8'],
+  checkins: ['签到', '天', '#d6a62f'], cents: ['支出', '', '#4db7ce']
 }
 const format = (key, n) => key === 'cents' ? money(n) : `${n} ${metrics[key][1]}`
 const difference = (key, delta) => delta ? `${delta > 0 ? '+' : '-'}${format(key, Math.abs(delta))}` : '持平'
@@ -75,7 +76,7 @@ function monthReport(report, month, github) {
   const change = key => before ? difference(key, now[key] - before[key]) : '暂无对比'
   if (github) return `${header}<p class="monthly-count">${now.count} 次贡献
     ${before?.daily.every(Boolean) ? `<small>较上月 ${change('count')}</small>` : ''}</p>${monthTrend(now.daily, 'count')}`
-  const rows = ['done', 'minutes', 'notes', 'cents'].map(key =>
+  const rows = ['done', 'minutes', 'notes', 'checkins', 'cents'].map(key =>
     `<tr><th scope="row">${metrics[key][0]}${monthTrend(now.daily, key)}</th>
       <td>${format(key, now[key])}</td><td>${change(key)}</td></tr>`).join('')
   const rate = now.tasks ? 100 * now.done / now.tasks : null
@@ -94,12 +95,13 @@ function monthReport(report, month, github) {
 const historyIcons = { tasks: 'ListChecks', sessions: 'Timer', expenses: 'Wallet', notes: 'NotebookPen' }
 
 function historyRows(report, prefix, github) {
-  const days = [...report.days].filter(([date, day]) => date.startsWith(prefix) && (day.count || day.records?.length))
+  const days = [...report.days].filter(([date, day]) => date.startsWith(prefix) && (day.count || day.checkins || day.records?.length))
   return days.sort(([a], [b]) => b.localeCompare(a)).map(([date, day]) => {
     const time = `<time datetime="${date}">${date.slice(5).replace('-', '/')}</time>`
     if (github) return `<div class="contribution-row">${time}<i style="--share:${100 * day.count / report.peak}%"></i>
       <b>${day.count} 次</b></div>`
-    return `<div class="day-events">${time}<div>${day.records.map(({ kind, row, name }) => {
+    const checkIn = day.checkins ? `<p>${icon('CalendarCheck')}已签到</p>` : ''
+    return `<div class="day-events">${time}<div>${checkIn}${day.records.map(({ kind, row, name }) => {
       const info = { tasks: row.done ? '已完成' : '待办', sessions: `${row.minutes} 分钟`,
         expenses: money(row.cents), notes: `${name.length} 字` }
       return `<button data-open="${kind}" data-date="${date}" aria-label="${date} ${labels[kind] || '专注'} ${esc(name)} ${info[kind]}">
@@ -107,6 +109,15 @@ function historyRows(report, prefix, github) {
     }).join('')}</div></div>`
   }).join('') || '<p class="muted">暂无记录</p>'
 }
+
+const heatMap = kind => `<section class="${kind}-heat" aria-labelledby="${kind}-title">
+  <div class="heat-title"><h2 id="${kind}-title"></h2><small></small></div>
+  <div class="heat-calendar">
+    <div class="heat-week" aria-hidden="true"><span>一</span><span>三</span><span>五</span><span>日</span></div>
+    <div class="heat-viewport"><div class="heat-grid" role="group" aria-labelledby="${kind}-title"></div></div>
+  </div>
+  <div class="heat-foot"><output></output><span></span></div>
+</section>`
 
 export function mountGrowth(root, demo, openDay, showcase = false) {
   root.hidden = false
@@ -130,12 +141,7 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
             <div class="month-scale" role="group" aria-label="选择月份"></div>
           </div>
         </div>
-        <div class="heat-title"><h2></h2><small></small></div>
-        <div class="heat-calendar">
-          <div class="heat-week" aria-hidden="true"><span>一</span><span>三</span><span>五</span><span>日</span></div>
-          <div class="heat-viewport"><div class="heat-grid" role="group" aria-label="每日活动"></div></div>
-        </div>
-        <div class="heat-foot"><output></output><span>少<i></i><i></i><i></i><i></i><i></i>多</span></div>
+        ${heatMap('activity')}${heatMap('checkin')}
         <section class="year-insights" aria-labelledby="insights-title" hidden></section>
       </section>
       <aside class="year-report"><div class="monthly"></div>
@@ -145,43 +151,63 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
     </div>`
   hydrate(root)
   const find = s => root.querySelector(s)
-  const canvas = find('canvas'), grid = find('.heat-grid'), scale = find('.month-scale')
-  const output = find('.heat-foot output')
+  const canvas = find('canvas'), scale = find('.month-scale')
+  const calendars = ['activity', 'checkin'].map(kind => {
+    const section = find(`.${kind}-heat`)
+    return { section, grid: section.querySelector('.heat-grid'), output: section.querySelector('output'), signed: kind === 'checkin' }
+  })
   const annotations = find('.year-annotations'), axis = find('.year-axis'), flat = find('.year-flat')
   const status = find('[role=status]'), refresh = find('[data-nav=refresh]')
   const controller = new AbortController()
   const options = { signal: controller.signal }
-  let data, today, github, year, month, report, scene, request, selectedDay, source, readout
+  let data, today, checkIns, github, year, month, report, scene, request, selectedDay, source
   let metric = 'count'
   let preview = null
+  const localReport = () => showcase && demo ? growthShowcaseReport(year, today, checkIns) :
+    annualReport(data, year, today, demo, checkIns)
 
   function centerDay() {
-    const day = grid.querySelector('button[aria-pressed=true]') || grid.querySelector('button.in-month')
-    const viewport = grid.parentElement
-    if (day && viewport.clientWidth) viewport.scrollLeft = day.offsetLeft + (day.offsetWidth - viewport.clientWidth) / 2
+    for (const { grid } of calendars) {
+      const day = grid.querySelector('button[aria-pressed=true]') || grid.querySelector('button.in-month')
+      const viewport = grid.parentElement
+      if (day && viewport.clientWidth) viewport.scrollLeft = day.offsetLeft + (day.offsetWidth - viewport.clientWidth) / 2
+    }
   }
   const observer = new ResizeObserver(() => {
     centerDay()
     if (!flat.hidden) plot()
   })
-  observer.observe(grid.parentElement)
+  observer.observe(calendars[0].grid.parentElement)
   observer.observe(flat)
 
   function selectMonth(index, date) {
     month = index
     preview = null
     const prefix = `${String(year).padStart(4, '0')}-${pad(index + 1)}`
-    if (date && !grid.querySelector(`[data-day="${date}"]:enabled`)) date = null
+    if (date && !calendars[0].grid.querySelector(`[data-day="${date}"]:enabled`)) date = null
     selectedDay = date
     for (const el of scale.children) el.setAttribute('aria-pressed', +el.dataset.month === index)
-    for (const el of grid.children) {
-      el.classList.remove('preview')
-      el.classList.toggle('in-month', +el.dataset.heatMonth === index)
-      if (!el.dataset.day) continue
-      el.setAttribute('aria-pressed', el.dataset.day === date)
-      el.tabIndex = el.dataset.day === (date || `${prefix}-01`) ? 0 : -1
-    }
     const available = hasMonth(report.months[index])
+    for (const calendar of calendars) {
+      const { grid, section, signed, output } = calendar
+      if (section.hidden) continue
+      for (const el of grid.children) {
+        el.classList.remove('preview')
+        el.classList.toggle('in-month', +el.dataset.heatMonth === index)
+        if (!el.dataset.day) continue
+        el.setAttribute('aria-pressed', el.dataset.day === date)
+        el.tabIndex = el.dataset.day === (date || `${prefix}-01`) ? 0 : -1
+      }
+      const day = grid.querySelector('[tabindex="0"]')
+      if (day.disabled) {
+        day.tabIndex = -1
+        const last = grid.querySelectorAll('button:enabled')
+        if (last.length) last[last.length - 1].tabIndex = 0
+      }
+      const summary = signed ? `签到 ${report.months[index].checkins} 天` : `${report.months[index].count} 次${github ? '贡献' : '活动'}`
+      calendar.readout = date ? day.getAttribute('aria-label') : `${pad(index + 1)} 月 · ${available ? summary : '暂无数据'}`
+      output.textContent = calendar.readout
+    }
     find('.monthly').innerHTML = monthReport(report, index, github)
     find('.history-head').hidden = !available
     find('.history-head h3').textContent = date || '历史时间轴'
@@ -189,15 +215,6 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
     find('.history').innerHTML = available ? historyRows(report, date || prefix, github) : ''
     find('.history').scrollTop = 0
     hydrate(find('.history'))
-    const day = grid.querySelector('[tabindex="0"]')
-    if (day.disabled) {
-      day.tabIndex = -1
-      const last = grid.querySelectorAll('button:enabled')
-      if (last.length) last[last.length - 1].tabIndex = 0
-    }
-    const summary = available ? `${report.months[index].count} 次${github ? '贡献' : '活动'}` : '暂无数据'
-    readout = date ? day.getAttribute('aria-label') : `${pad(index + 1)} 月 · ${summary}`
-    output.textContent = readout
     centerDay()
     plot()
   }
@@ -299,6 +316,8 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
 
   function paint() {
     find('.growth-layout').hidden = !report
+    calendars[1].section.hidden = github
+    if (github) calendars[1].grid.replaceChildren()
     const insights = find('.year-insights')
     insights.hidden = !report?.insights
     insights.innerHTML = insights.hidden ? '' : yearInsights(report, year, today)
@@ -316,23 +335,45 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
         `<button data-metric="${key}"><span>${label}${unit ? ` / ${unit}` : ''}</span>
           <strong>${key === 'cents' ? money(total.cents) : total[key]}</strong></button>`).join('')
     scale.innerHTML = report.months.map((_, i) => `<button data-month="${i}">${pad(i + 1)}</button>`).join('')
-    find('.heat-title h2').textContent = github ? '贡献热力图' : '年度活动'
-    find('.heat-title small').textContent = `活跃 ${total.active} 天 · 最长连续 ${streak} 天`
     const dates = calendarDays(year)
+    for (const calendar of calendars) {
+      if (!calendar.section.hidden) paintCalendar(calendar, dates)
+    }
+    selectMonth(month, selectedDay)
+  }
+
+  function paintCalendar({ section, grid, signed }, dates) {
+    const { total, streak, peak } = report
+    section.querySelector('h2').textContent = github ? '贡献热力图' : signed ? '签到热力图' : '年度活动'
+    section.querySelector('small').textContent = signed ? `本年 ${total.checkins} 天 · 累计签到 ${report.allCheckins} 天` :
+      `活跃 ${total.active} 天 · 最长连续 ${streak} 天`
+    section.querySelector('.heat-foot span').innerHTML = signed ?
+      '未签<i></i><i></i>1<i></i>2<i></i>3–6<i></i>7+ 天' : '少<i></i><i></i><i></i><i></i><i></i>多'
+    let run = 0
+    if (signed && checkIns.has(dates[0].date)) {
+      for (let d = shiftPeriod('day', dates[0].date, -1); checkIns.has(d); d = shiftPeriod('day', d, -1)) run++
+    }
     grid.style.setProperty('--weeks', dates.at(-1).column)
     grid.innerHTML = dates.map(({ date, column, row }) => {
       const entry = report.days.get(date)
       const count = entry?.count
       const disabled = date > today || (github && count === undefined)
-      const level = !count ? 0 : count === peak ? 4 : 1 + Math.round(3 * Math.log(count) / Math.log(peak))
-      const text = disabled ? `${date} · 暂无数据` : daySummary(date, entry, github)
+      let level, text
+      if (signed) {
+        run = entry?.checkins ? run + 1 : 0
+        level = run >= 7 ? 4 : Math.min(3, run)
+        text = `${date} · ${run ? `已签到 · 连续 ${run} 天` : '未签到'}`
+      } else {
+        level = !count ? 0 : count === peak ? 4 : 1 + Math.round(3 * Math.log(count) / Math.log(peak))
+        text = daySummary(date, entry, github)
+      }
+      if (disabled) text = `${date} · 暂无数据`
       const index = Number(date.slice(5, 7)) - 1
       const label = date.endsWith('-01') ?
         `<small data-heat-month="${index}" style="grid-column:${column}" aria-hidden="true">${index + 1}月</small>` : ''
       return `${label}<button data-day="${date}" data-heat-month="${index}" data-level="${level}"
         style="grid-area:${row + 1}/${column}" aria-label="${text}" ${disabled ? 'disabled' : ''}></button>`
     }).join('')
-    selectMonth(month, selectedDay)
   }
 
   async function loadGitHub() {
@@ -370,15 +411,19 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
     }
   }
 
+  function updateYearNav() {
+    find('.year-nav strong').textContent = year
+    find('[data-nav=prev]').disabled = year <= (github ? 2008 : 1)
+    find('[data-nav=next]').disabled = year >= Number(today.slice(0, 4))
+  }
+
   function changeYear(next) {
     if (next !== year) selectedDay = null
     year = next
     request?.abort()
-    report = github ? null : showcase && demo ? growthShowcaseReport(year, today) : annualReport(data, year, today, demo)
+    report = github ? null : localReport()
     source = status.textContent = ''
-    find('.year-nav strong').textContent = year
-    find('[data-nav=prev]').disabled = year <= (github ? 2008 : 1)
-    find('[data-nav=next]').disabled = year >= Number(today.slice(0, 4))
+    updateYearNav()
     paint()
     if (github) void loadGitHub()
   }
@@ -386,9 +431,9 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
   function previewMonth(index) {
     if (index === preview) return
     preview = index
-    for (const el of grid.querySelectorAll('.preview')) el.classList.remove('preview')
+    for (const el of root.querySelectorAll('.heat-grid .preview')) el.classList.remove('preview')
     if (index !== null) {
-      for (const el of grid.querySelectorAll(`[data-heat-month="${index}"]`)) el.classList.add('preview')
+      for (const el of root.querySelectorAll(`[data-heat-month="${index}"]`)) el.classList.add('preview')
     }
     plot()
   }
@@ -412,10 +457,11 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
     const b = e.target.closest('button')
     if (!b) return
     const { nav, month: index, day, metric: key, open, date, insight } = b.dataset
+    if (key || insight) metric = key || b.dataset.series
+    if (key) plot()
     if (insight) {
       const entry = report.insights[insight]
       const target = entry.date || entry.start
-      metric = b.dataset.series
       selectMonth(entry.index ?? Number(target.slice(5, 7)) - 1, target)
       const heading = find(target ? '.history-head h3' : '.monthly h2')
       heading.tabIndex = -1
@@ -428,36 +474,36 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
     if (index !== undefined) selectMonth(Number(index))
     if (day) selectMonth(Number(day.slice(5, 7)) - 1, day)
     if (open) openDay(open, date)
-    if (key) {
-      metric = key
-      plot()
-    }
   }, options)
-  grid.addEventListener('keydown', e => {
+  function moveDay(e) {
     const step = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[e.key]
     if (!step || !e.target.dataset.day) return
     e.preventDefault()
     const date = shiftPeriod('day', e.target.dataset.day, step)
-    const next = grid.querySelector(`[data-day="${date}"]:enabled`)
+    const next = e.currentTarget.querySelector(`[data-day="${date}"]:enabled`)
     if (next) {
       next.focus()
       next.click()
     }
-  }, options)
-  function previewDay({ target, pointerType }) {
-    if (pointerType === 'touch' || !target.dataset.day) return
-    const summary = target.getAttribute('aria-label')
-    if (output.textContent !== summary) output.textContent = summary
-    previewMonth(target.disabled ? null : Number(target.dataset.heatMonth))
   }
-  function restoreDay() {
-    output.textContent = readout
-    previewMonth(null)
+  for (const calendar of calendars) {
+    const { grid, output } = calendar
+    function previewDay({ target, pointerType }) {
+      if (pointerType === 'touch' || !target.dataset.day) return
+      const summary = target.getAttribute('aria-label')
+      if (output.textContent !== summary) output.textContent = summary
+      previewMonth(target.disabled ? null : Number(target.dataset.heatMonth))
+    }
+    function restoreDay() {
+      output.textContent = calendar.readout
+      previewMonth(null)
+    }
+    grid.addEventListener('keydown', moveDay, options)
+    grid.addEventListener('pointermove', previewDay, options)
+    grid.addEventListener('pointerleave', restoreDay, options)
+    grid.addEventListener('focusin', previewDay, options)
+    grid.addEventListener('focusout', restoreDay, options)
   }
-  grid.addEventListener('pointermove', previewDay, options)
-  grid.addEventListener('pointerleave', restoreDay, options)
-  grid.addEventListener('focusin', previewDay, options)
-  grid.addEventListener('focusout', restoreDay, options)
   function fallback() {
     if (controller.signal.aborted) return
     flat.hidden = false
@@ -475,9 +521,10 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
   }).catch(fallback)
 
   return {
-    update(next, date, showGitHub = github) {
+    update(next, date, dates, showGitHub = github) {
       data = next
       today = date
+      checkIns = dates
       if (github !== showGitHub) {
         github = showGitHub
         year ??= Number(today.slice(0, 4))
@@ -489,15 +536,15 @@ export function mountGrowth(root, demo, openDay, showcase = false) {
         }
         find('.growth-source span').innerHTML = github ?
           `<a href="https://github.com/${login}" target="_blank" rel="noopener noreferrer">@${login}${icon('ArrowUpRight')}</a>` :
-          `${demo ? '演示' : '个人'}记录 · 已完成任务、已归档专注、支出与随记`
+          `${demo ? '演示' : '个人'}记录 · 已完成任务、已归档专注、随记、签到与支出`
         hydrate(find('.growth-source'))
         refresh.hidden = !github
-        changeYear(github && year < 2008 ? Number(today.slice(0, 4)) : year)
-      } else if (github) plot()
-      else {
-        report = showcase && demo ? growthShowcaseReport(year, today) : annualReport(data, year, today, demo)
-        paint()
+        return changeYear(github && year < 2008 ? Number(today.slice(0, 4)) : year)
       }
+      updateYearNav()
+      if (github) return plot()
+      report = localReport()
+      paint()
     },
     dispose() {
       controller.abort()

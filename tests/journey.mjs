@@ -252,6 +252,8 @@ async function archiveFailure(page) {
   await page.waitForSelector('body[data-retry]')
   assert.deepEqual(await saved(page), before)
   assert.match(await page.innerText('#timer [data-act=play]'), /重试归档/, 'no persistent retry on the workspace')
+  assert.equal(await page.innerText('#home-study .primary'), '重试归档')
+  assert.equal(await page.locator('main .primary:visible').count(), 1)
   assert.match(await page.innerText('.home-card-focus'), /尚未归档/)
   await page.click('.home-card-focus')
   await page.waitForSelector('#world[data-ready]')

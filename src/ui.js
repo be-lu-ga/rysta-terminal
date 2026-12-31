@@ -5,16 +5,16 @@ import {
   Check, X, ArrowRight, Trash2, Download, Upload, Search, Pencil, Info, Flag,
   CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
-  ChartNoAxesCombined, Github, RefreshCw, Library
+  ChartNoAxesCombined, Github, RefreshCw, Library, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning
 } from 'lucide'
-import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, studyResume, dailyActions, timeLeft, resourceTypes } from './data.js'
+import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, dailyActions, timeLeft, resourceTypes } from './data.js'
 
 const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, Maximize, Minimize,
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
   ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
   Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
-  ChartNoAxesCombined, Github, RefreshCw, Library }
+  ChartNoAxesCombined, Github, RefreshCw, Library, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning }
 const itemIcon = ['Coffee', 'Car', 'BookOpen', 'ShoppingBag', 'Gamepad2', 'Ellipsis']
 export const labels = { tasks: '任务', notes: '随记', expenses: '支出', focus: '专注' }
 const symbols = { tasks: 'ListChecks', notes: 'NotebookPen', expenses: 'Wallet', focus: 'Timer' }
@@ -129,7 +129,7 @@ export function animatePeriod(root, { direction }) {
 }
 const taskCheck = (r, label = '') => `<button class="check" data-act="check" data-id="${r.id}" role="checkbox"
   aria-checked="${r.done}" aria-label="${esc(r.text)}"><span>${r.done ? icon('Check') : ''}</span>${label}</button>`
-const taskRow = (r, showDate = false) => `
+const taskRow = (r, showDate = false, reschedule = false) => `
   <div class="task-row ${r.done ? 'done' : ''}">
     ${taskCheck(r)}
     <button class="row-link" data-act="edit" data-kind="tasks" data-id="${r.id}">
@@ -137,6 +137,10 @@ const taskRow = (r, showDate = false) => `
       ${showDate ? `<small>${monthDay(r.date)}</small>` : ''}
     </button>${r.done ? '' : `<button class="focus-task" data-act="focus-task" data-id="${r.id}"
       data-tip="为此任务开始专注">${icon('Timer')}</button>`}
+    ${reschedule ? `<div class="reschedule" role="group" aria-label="改期：${esc(r.text)}">
+      <span>移至</span>${['今天', '明天', '下周一'].map((label, i) =>
+        `<button data-act="reschedule" data-id="${r.id}" data-days="${i === 2 ? 'monday' : i}">${label}</button>`).join('')}
+    </div>` : ''}
   </div>`
 export function noteRow(r, full = false) {
   const [title, ...body] = r.text.split('\n')
@@ -164,7 +168,7 @@ function expenseRow(r) {
     ${icon(itemIcon[categories.indexOf(r.category)])}<span>${esc(r.text)}</span>
     <strong>${money(r.cents)}</strong></button>`
 }
-function timer({ running, active, retry }, action) {
+function timer({ running, active, retry }, action, overview) {
   const ticks = Array.from({ length: 60 }, (_, i) =>
     `<line x1="92" y1="4" x2="92" y2="${i % 5 === 0 ? 15 : 10}" transform="rotate(${i * 6} 92 92)" />`).join('')
   return `<div class="dial">
@@ -176,7 +180,7 @@ function timer({ running, active, retry }, action) {
     <div><strong class="time-left"></strong><span>${retry ? '尚未归档' : running ? '专注中' : active ? '已暂停' : '专注模式'}</span></div>
   </div>
   <div class="timer-actions">
-    <button class="primary" data-act="play">${action}</button>
+    <button class="${overview ? 'secondary' : 'primary'}" data-act="play">${action}</button>
     ${restart}
   </div>`
 }
@@ -210,26 +214,32 @@ function dailyValues(records, range, value, overviewDays) {
   const length = range.unit === 'month' ? Number(range.end.slice(-2)) : range.start ? 7 : overviewDays
   return Array.from({ length }, (_, i) => totals.get(shiftPeriod('day', start, i)) || 0)
 }
-function studyStrip(study, date, state) {
+function studyStrip(study, date, state, retry) {
   const strip = $('#home-study')
-  strip.hidden = !study
-  if (!study) return strip.replaceChildren()
-  const { source, task, note, session, active } = study
-  const label = active ? '当前专注' : '接着学'
+  strip.hidden = study === undefined
+  if (strip.hidden) return strip.replaceChildren()
+  const { source, task, note, session, active } = study || {}
+  const overdue = task && task.date < date && !active
+  const label = active ? '当前专注' : overdue ? '逾期待办' : source ? '接着学' : task ? '下一项' : '今日计划'
+  const glyph = active ? 'Timer' : overdue ? 'CalendarCheck' : source ? 'BookOpen' : 'ListTodo'
   strip.setAttribute('aria-label', label)
   strip.classList.toggle('focusing', !!active)
-  const title = task?.text || (source ? sourceTitle(source) : '独立专注')
-  const status = active ? `${state} · <span class="time-left"></span>` :
-    session ? `上次 ${monthDay(session.date)} · ${session.minutes} 分钟` : task ? (task.date === date ? '今日待办' : '逾期待办') : '最近随记'
-  const action = active ? `<a class="primary" href="#focus">${icon('Timer')}返回专注</a>` :
+  strip.classList.toggle('overdue', !!overdue)
+  const title = task?.text || (active ? '独立专注' : source ? sourceTitle(source) : '今天想做点什么？')
+  const status = active ? `${state} · <span class="time-left"></span>` : [
+    overdue && monthDay(task.date), task?.important && '重要', task?.review && '待复习',
+    session ? `上次 ${monthDay(session.date)} · ${session.minutes} 分钟` : !task && note && '最近随记'
+  ].filter(Boolean).join(' · ')
+  const action = retry ? `<button class="primary" data-act="play">${icon('RotateCcw')}重试归档</button>` :
+    active ? `<a class="primary" href="#focus">${icon('Timer')}返回专注</a>` :
     task ? `<button class="primary" data-act="focus-task" data-id="${task.id}">${icon('Timer')}开始专注</button>` :
-    `<button class="primary" data-act="add" data-kind="tasks" data-source="${esc(source)}">${icon('Plus')}新建任务</button>`
-  strip.innerHTML = `<div class="study-label">${icon(active ? 'Timer' : 'BookOpen')}${label}<small>${status}</small></div>
+    `<button class="primary" data-act="add" data-kind="tasks" data-source="${esc(source || '')}">${icon('Plus')}新建任务</button>`
+  strip.innerHTML = `<div class="study-label">${icon(glyph)}${label}<small>${status}</small></div>
     <div class="study-copy"><strong title="${esc(title)}">${esc(title)}</strong>
       ${note ? `<button data-act="edit" data-kind="notes" data-id="${note.id}">上次记录 · ${esc(note.text.replace(/\s+/g, ' '))}</button>` : ''}</div>
     <div class="study-actions">${sourceLink(source)}${action}</div>`
 }
-function homeDashboard(data, date, { running, active, retry }, range, summary) {
+function homeDashboard(data, date, { running, active, retry }, range, summary, groups) {
   const overview = range.unit === 'overview'
   const title = periodTitle(range, date)
   const { tasks, notes, done, expenses, total, sessions, minutes } = summary
@@ -258,8 +268,7 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
     `${overview ? '近 28 天' : '逐日'}随记（篇）：${density.join(' / ')}`,
     bars(density, (n, i) => daily ? `当日随记 · ${notes.length} 篇` : `${dayLabel(i, density.length)} · ${n} 篇`), start)
   periodControls($('.home-dashboard'), 'home', range, date)
-  const study = overview && (active && !focusTask?.source ? { task: focusTask, active } : studyResume(data, date))
-  studyStrip(study, date, focusState)
+  studyStrip(groups?.next, date, focusState, retry)
   $('#workspace-title').textContent = `${title}工作台`
   $('.home-card-tasks small').textContent = `${title}任务`
   $('#task-heading').textContent = overview ? '今日行动' : `${title}任务`
@@ -268,8 +277,8 @@ function homeDashboard(data, date, { running, active, retry }, range, summary) {
   $('.home-card-notes small').textContent = overview ? '随记档案' : `${title}随记`
   $('#note-heading').textContent = overview ? '最近随记' : `${title}随记`
   $('#home-task-count').innerHTML = `${done} <span>/ ${tasks.length}</span>`
-  $('#home-task-state').textContent = nextTask ? '下一项' : done ? '已完成' : '暂无任务'
-  $('#home-task-next').textContent = nextTask?.text || ''
+  $('#home-task-state').textContent = nextTask ? (overview ? '待办' : '下一项') : done ? '已完成' : '暂无任务'
+  $('#home-task-next').textContent = overview && nextTask ? `${tasks.length - done} 项` : nextTask?.text || ''
   $('#home-focus-minutes').innerHTML = `${pad(minutes)} <span>MIN</span>`
   $('#home-focus-state').textContent = showTimer ? focusState : `${sessions.length} 轮`
   const longest = sessions.reduce((max, s) => Math.max(max, s.minutes), 0)
@@ -301,6 +310,7 @@ export function dashboard(data, date, state, range, list) {
   const { tasks, notes, done } = summary
   const progress = tasks.length ? done / tasks.length : 0
   const overview = range.unit === 'overview'
+  const groups = overview ? dailyActions(data, date) : null
   const tabs = $('#action-tabs')
   const today = $('#home-brief [data-list=today]')
   const overdue = $('#home-brief [data-list=overdue]')
@@ -310,7 +320,6 @@ export function dashboard(data, date, state, range, list) {
   tabs.hidden = !overview
   $('.tasks .progress').hidden = overview
   if (overview) {
-    const groups = dailyActions(data, date)
     today.querySelector('span').textContent = groups.today.length ? `今日待办 ${groups.today.length} 项` : '今日已清空'
     overdue.hidden = !groups.overdue.length
     overdue.querySelector('span').textContent = `逾期 ${groups.overdue.length} 项`
@@ -321,7 +330,7 @@ export function dashboard(data, date, state, range, list) {
       tab.querySelector('b').textContent = groups[key].length
     }
     const hint = { today: '今天没有待办', overdue: '没有逾期任务', review: '在任务中勾选「待复习」，到期后会显示在这里。' }
-    $('#tasks').innerHTML = groups[list].map(r => taskRow(r, list !== 'today')).join('') || empty(hint[list])
+    $('#tasks').innerHTML = groups[list].map(r => taskRow(r, list !== 'today', list === 'overdue' && !r.sample)).join('') || empty(hint[list])
   } else {
     const dated = range.unit === 'week' || range.unit === 'month'
     overdue.hidden = true
@@ -338,9 +347,9 @@ export function dashboard(data, date, state, range, list) {
   const command = retry ? '重试归档' : running ? '暂停' : active ? '继续' : '开始'
   const label = retry ? command : `${command}专注`
   document.body.toggleAttribute('data-retry', retry)
-  if (document.body.dataset.view === 'home' || !document.body.dataset.view) $('#timer').innerHTML = timer(state, glyph + label)
+  if (document.body.dataset.view === 'home' || !document.body.dataset.view) $('#timer').innerHTML = timer(state, glyph + label, overview)
   else $('#timer').replaceChildren()
-  homeDashboard(data, date, state, range, summary)
+  homeDashboard(data, date, state, range, summary, groups)
   const rotor = $('.rotor-time button')
   rotor.setAttribute('aria-label', label)
   rotor.querySelector('.rotor-action').innerHTML = glyph + command

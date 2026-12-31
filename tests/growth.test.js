@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cardRows, fresh, periodRange, validate } from '../src/data.js'
+import { cardRows, checkInDates, fresh, periodRange, validate } from '../src/data.js'
 import { demoData } from '../src/demo.js'
 import { annualReport, calendarDays, contributionReport, growthShowcaseReport, ridgeHeatColor, ridgeProfile, ridgeScale } from '../src/growth.js'
 
@@ -104,6 +104,31 @@ test('growth excludes samples and future entries, compares across New Year witho
   assert.deepEqual({ count, done, tasks, notes, minutes, active },
     { count: 7, done: 1, tasks: 2, notes: 1, minutes: 50, active: 3 })
   assert.deepEqual(data, copy)
+})
+
+test('旧签到只还原已知的连续日期，忽略损坏记录', () => {
+  assert.deepEqual([...checkInDates({ date: '2027-01-02', days: 3 })].sort(), ['2026-12-31', '2027-01-01', '2027-01-02'])
+  for (const bad of [null, {}, { date: '2026-02-29', days: 2 }, { date: '2026-12-31', days: '3' },
+    { date: '2026-12-31', days: -1 }, { date: '2026-12-31', days: Number.MAX_SAFE_INTEGER }]) {
+    assert.equal(checkInDates(bad).size, 0)
+  }
+})
+
+test('签到按日期去重，跨年累计、跨月比较，独立于活动和活跃天数', () => {
+  const dates = checkInDates(['2027-12-31', '2028-01-02', '2028-01-02', '2028-02-29', '2028-03-02',
+    '2028-02-30', '2027-02-29', null, 1])
+  const today = '2028-03-01'
+  const data = fresh(today)
+  data.notes.push({ date: '2028-02-29', text: '记录' })
+  const report = annualReport(data, 2028, today, false, dates)
+  assert.equal(report.allCheckins, 3)
+  assert.equal(report.total.checkins, 2)
+  assert.equal(report.previous.checkins, 1)
+  assert.deepEqual(report.months.slice(0, 3).map(m => m.checkins), [1, 1, 0])
+  assert.equal(report.months[1].daily.at(-1).checkins, 1)
+  assert.equal(report.months[2].daily[1], null)
+  assert.deepEqual([report.total.count, report.total.active, report.streak], [1, 1, 1])
+  assert.equal(report.days.get('2028-02-29').records.length, 1)
 })
 
 test('empty archive stays empty; demo includes examples and exact integer cents', () => {

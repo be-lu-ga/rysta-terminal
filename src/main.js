@@ -9,8 +9,10 @@ import { loadSnapshot, readSnapshot, saveSnapshot, backupCloud, readBackup, sign
 import { syncSummary } from './sync.js'
 import cloud from './supabase.js'
 import { shareStudyTarget, studyTargets } from './study-target.js'
+import { dailyBrief } from './daily.js'
 
 const demo = document.documentElement.dataset.demo === 'true'
+const daily = dailyBrief(demo, popup, closeEditor, () => growth?.update(data, date, daily.checkIns))
 // Email confirmation returns a fragment. Only an explicit password login opens a workspace.
 const emailReturn = !demo && cloud.configured && /^#(access_token|error)=/.test(location.hash)
 if (emailReturn) history.replaceState(null, '', location.pathname + location.search)
@@ -218,9 +220,25 @@ function focusState(now = Date.now()) {
     phase: retry ? '未归档 / RETRY' : running ? 'RUNNING / ACTIVE' : active ? 'PAUSED / HOLD' : 'READY / STANDBY'
   }
 }
+let focusIdleSince
+function wakeFocus() {
+  focusIdleSince = performance.now()
+  document.body.removeAttribute('data-immersive')
+}
+for (const event of ['pointermove', 'pointerdown', 'keydown', 'focusin', 'scroll', 'wheel']) {
+  document.addEventListener(event, () => {
+    if (current === 'focus') wakeFocus()
+  }, { capture: true, passive: true })
+}
 function paintTimer(now = Date.now()) {
   const state = focusState(now)
   const remaining = timeLeft(data.timer, now)
+  if (current === 'focus') {
+    const keyboard = document.activeElement.matches(':focus-visible') && document.activeElement.closest('header, #panel, .figure')
+    const offscreen = compact.matches && scrollY > 0 && $('.rotor-time button').getBoundingClientRect().top < 0
+    if (!state.running || !remaining || editor.open || keyboard || offscreen) wakeFocus()
+    else if (performance.now() - focusIdleSince >= 5000) document.body.toggleAttribute('data-immersive', true)
+  }
   renderTimer(remaining, data.timer.minutes * 60000)
   const rail = $('.focus-rail')
   if (rail) {
@@ -570,12 +588,12 @@ function render() {
   const active = document.activeElement
   const state = focusState()
   taskProgress = dashboard(data, date, state, rangeFor('home'), filters.list)
-  growth?.update(data, date)
+  growth?.update(data, date, daily.checkIns)
   library?.update(data.resources)
   if (!active.isConnected && active.dataset.act) {
     const { act, id } = active.dataset
     focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`) ||
-      (act === 'check' ? $('#action-tabs [aria-pressed=true]') : null))
+      (act === 'check' || act === 'reschedule' ? $('#action-tabs [aria-pressed=true]') : null))
   }
   syncThemeColor()
   scene?.sync(data.settings, taskProgress, state)
@@ -587,6 +605,7 @@ function syncThemeColor() {
   $('meta[name="theme-color"]').content = getComputedStyle(document.body).getPropertyValue('--paper').trim()
 }
 function setView(origin) {
+  wakeFocus()
   if (current || library) ensureScene()
   const docked = !!current
   const view = library ? 'library' : growth ? 'growth' : current || 'home'
@@ -597,6 +616,7 @@ function setView(origin) {
   document.body.classList.toggle('deck', docked)
   panel.classList.toggle('docked', docked)
   document.body.dataset.view = view
+  if (view === 'home') daily.update(date)
   if (current) $('#timer').replaceChildren()
   syncThemeColor()
   $('.stage').setAttribute('aria-label', current ? title : '工作台')
@@ -662,7 +682,7 @@ function route() {
       }
       location.hash = view
     }, growthShowcase)
-    growth.update(data, date, hash === 'github')
+    growth.update(data, date, daily.checkIns, hash === 'github')
     if (entering) window.scrollTo(0, 0)
   } else if (growth) {
     growth.dispose()
@@ -685,6 +705,7 @@ function route() {
     if (!panel.open) {
       if (panel.classList.contains('docked')) {
         panel.show()
+        if (current === 'focus' && data.timer.until) focusQuietly($('.rotor-time button'))
         if (compact.matches) window.scrollTo(0, 0)
       } else panel.showModal()
     }
@@ -748,6 +769,17 @@ async function saveStudyTask(form, target, row) {
   }
 }
 
+function quickCapture() {
+  if (current || library || growth) {
+    popup(heading('NotebookPen', '快速记录'))
+    editor.append($('#command'))
+  }
+  $('#query').focus()
+}
+function restoreCommand() {
+  const command = $('#editor #command')
+  if (command) $('.signature').after(command)
+}
 function popup(html) {
   modelRequest?.abort()
   cloudRequest?.abort()
@@ -756,6 +788,7 @@ function popup(html) {
   pendingExit = draft = null
   if (!editor.open) returnFocus = document.activeElement
   if (editor.contains(toast)) document.body.append(toast)
+  restoreCommand()
   editor.innerHTML = html
   hydrate(editor)
   const form = editor.querySelector('form[data-id], form[data-kind="capture"], form[data-kind="budget"]')
@@ -810,6 +843,7 @@ function closeEditor() {
   confirmAction = draft = pendingExit = null
   restoring = true
   editor.close()
+  restoreCommand()
   restoring = false
   if (returnFocus && !returnFocus.isConnected) {
     const { id, act } = returnFocus.dataset
@@ -873,6 +907,7 @@ function tick() {
   }
   if (date !== today) {
     date = today
+    if (document.body.dataset.view === 'home') daily.update(date)
     if (draft?.kind === 'recap') updateReviewDate(draft.form)
     render()
   }
@@ -952,7 +987,7 @@ async function focusTask(taskId) {
   await finishDue(Date.now())
   if (!canReset()) return
   const openFocus = () => {
-    if (task.source && !inPeriod(date, rangeFor('focus'))) periods.focus = { unit: 'day' }
+    if ((!current || task.source) && !inPeriod(date, rangeFor('focus'))) periods.focus = { unit: 'day' }
     location.hash = 'focus'
   }
   if (data.timer.taskId === taskId && focusState().active) return openFocus()
@@ -1006,10 +1041,24 @@ async function checkTask(button) {
     delete task.sample
   })) return
   if (leaving) collapseTask(leaving, height, original.text)
+  taskUndo(original, original.done ? '已恢复待办' : '已完成任务')
+}
+async function rescheduleTask(button) {
+  const { id, days } = button.dataset
+  const original = data.tasks.find(t => t.id === id)
+  if (!original || original.done || original.sample || original.date >= date) return
+  const target = days === 'monday' ? shiftPeriod('day', periodRange('week', date).end, 1) : shiftPeriod('day', date, Number(days))
+  if (await change(d => { d.tasks.find(t => t.id === id).date = target })) taskUndo(original, `已移至${button.textContent} · ${target}`, days)
+}
+function taskUndo(original, message, days) {
   const revision = raw
-  alertUser(original.done ? '已恢复待办' : '已完成任务', '撤销', async () => {
+  alertUser(message, '撤销', async () => {
     if (revision !== raw) return alertUser('记录已更新，无法撤销。')
-    if (await change(d => { d.tasks[d.tasks.findIndex(t => t.id === original.id)] = original })) alertUser('已撤销')
+    if (!await change(d => { d.tasks[d.tasks.findIndex(t => t.id === original.id)] = original })) return
+    alertUser('已撤销')
+    if (days && document.activeElement === document.body) {
+      $(`#tasks [data-id="${original.id}"][data-days="${days}"]`)?.focus()
+    }
   })
 }
 async function saveForm(form) {
@@ -1018,6 +1067,7 @@ async function saveForm(form) {
   const uid = draft?.conflict ? '' : form.dataset.id
   const fields = new FormData(form)
   const kind = capture ? fields.get('kind') : form.dataset.kind
+  if (kind === 'city') return daily.search(form)
   if (kind === 'model') return runModel(form, fields)
   if (kind === 'auth') return authenticate(form, fields)
   if (kind === 'timer') {
@@ -1129,11 +1179,12 @@ async function saveForm(form) {
     if (index < 0) d[kind].unshift(row)
     else d[kind][index] = row
   })) {
+    const fromQuery = capture || draft?.quickNote
     closeEditor()
     if (kind === 'resources') library?.reveal(row.id)
-    if (capture) {
+    if (fromQuery) {
       $('#query').value = ''
-      const label = { tasks: '任务', expenses: '账单' }[kind] || '记录'
+      const label = { tasks: '任务', expenses: '账单', notes: '随记' }[kind]
       return alertUser(`已保存为${label}`)
     }
     if (kind === 'expenses' && current === 'expenses') return savedExpense(row)
@@ -1259,9 +1310,11 @@ function assistant(query) {
     return
   }
   if (result.type === 'capture') {
-    return result.entry.kind === 'notes'
-      ? popup(editForm('notes', result.entry.date, result.entry))
-      : popup(smartCaptureForm(result.entry))
+    if (result.entry.kind !== 'notes') return popup(smartCaptureForm(result.entry))
+    popup(editForm('notes', result.entry.date, result.entry))
+    draft.quickNote = true
+    draft.form.querySelector('.actions').insertAdjacentHTML('afterbegin', '<small>Ctrl / ⌘ + Enter 保存</small>')
+    return
   }
   const when = result.entry?.date ?? data.tasks.find(t => t.id === result.id)?.date
   confirm('本地助手', when ? `${result.message}\n日期：${when}` : result.message, async () => {
@@ -1536,6 +1589,9 @@ function sceneAction(action) {
   tools()
 }
 const actions = {
+  weather: daily.weather,
+  'refresh-weather': daily.refresh,
+  fortune: daily.fortune,
   close: b => closeDialog(b.closest('dialog')),
   confirm: async () => {
     if (await confirmAction?.()) {
@@ -1560,6 +1616,7 @@ const actions = {
     else closeEditor()
   },
   check: checkTask,
+  reschedule: rescheduleTask,
   'toggle-read': b => change(d => {
     const row = d.resources?.find(r => r.id === b.dataset.id)
     if (!row) throw Error('收藏已不存在。')
@@ -1808,11 +1865,30 @@ document.addEventListener('fullscreenchange', () => {
 })
 document.addEventListener('keydown', e => {
   if (!ready || library?.overview.open || specimen.open) return
+  const typing = e.target.matches('input,textarea,select') || e.target.isContentEditable
+  const mod = e.ctrlKey || e.metaKey
+  if (!e.isComposing && !e.repeat && !e.altKey && !e.shiftKey) {
+    if (draft?.quickNote && e.target.matches('textarea') && mod && e.key === 'Enter') {
+      e.preventDefault()
+      draft.form.requestSubmit()
+      return
+    }
+    if (!typing && !editor.open && (mod ? e.key.toLowerCase() === 'k' : e.key === '/')) {
+      e.preventDefault()
+      if (library && mod) $('#library-search').focus()
+      else quickCapture()
+      return
+    }
+    if (!editor.open && e.target.id === 'query' && e.key === 'Escape') {
+      e.preventDefault()
+      e.target.blur()
+      return
+    }
+  }
   if (e.key === 'Escape' && !editor.open && !e.isComposing && scene?.skipIntro()) {
     e.preventDefault()
     return
   }
-  const typing = e.target.matches('input,textarea,select,[contenteditable]')
   const model = panel.open && panel.classList.contains('docked')
   if (!editor.open && (model || (library && !typing)) && !e.isComposing) {
     if (e.key === 'Escape') {
@@ -1843,14 +1919,7 @@ document.addEventListener('keydown', e => {
     location.hash = 'home'
     return
   }
-  if (e.ctrlKey || e.metaKey) {
-    if (e.key.toLowerCase() === 'k') {
-      e.preventDefault()
-      $(library ? '#library-search' : '#query').focus()
-    }
-    return
-  }
-  if (e.altKey || e.repeat) return
+  if (mod || e.altKey || e.repeat) return
   const fn = { j: () => { location.hash = 'notes' }, n: () => popup(editForm('tasks', entryDate())) }[e.key.toLowerCase()]
   if (fn) fn()
 })

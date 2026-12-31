@@ -82,6 +82,11 @@
       <div class="time-block">
         <div class="clock"><time id="clock"></time><span id="seconds"></span></div>
         <div id="date"></div>
+        <div id="daily">
+          <button id="weather" data-act="weather" aria-haspopup="dialog"></button>
+          <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" aria-label="天气数据：Open-Meteo" title="天气数据：Open-Meteo"><i data-icon="ArrowUpRight"></i></a>
+          <button id="fortune" data-act="fortune" aria-haspopup="dialog"></button>
+        </div>
       </div>
       <div class="tasks module">
         <h2><i data-icon="ListChecks"></i><span id="task-heading">今日任务</span><span id="count"></span>
@@ -206,10 +211,10 @@
     </section>
   </main>
   <footer>
-    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.4.1</span></div>
+    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.5.0</span></div>
     <form id="command">
       <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
-      <input id="query" maxlength="4000" aria-label="输入随笔、账单或指令" placeholder="输入项目随笔、账单或指令…" autocomplete="off">
+      <input id="query" maxlength="4000" aria-label="输入任务、支出、随记或指令" aria-keyshortcuts="/ Control+k Meta+k" placeholder="按 / 快速记录…" autocomplete="off">
       <button type="submit" data-tip="发送"><i data-icon="ArrowUp"></i></button>
     </form>
     <div class="tools">
