@@ -1,5 +1,13 @@
 # Rysta 的数字终端 · Project Observatory 交接
 
+## 2026-12-31 · v0.4.1 发布上线（终端）
+
+1. **当前总目标与验收标准**：把工作区全部改动发布到 https://rysta-terminal.pages.dev/ 并由 tag 触发的 GitHub Actions 完成生产部署。
+2. **已完成改动清单**：`d7e9d2b release: v0.4.0` 提交全部功能（六层档案检视、纪实标本、天体/任务壁纸、同步与恢复说明等，42 文件）；`2747533 release: v0.4.1` 只加固脆弱测试并抬版本：`tests/journey.mjs` 等「撤销」提示再断言，`tests/specimen.mjs` 帧比较前等两帧绘制、默认超时放宽到 30s、桌面入口先 `focus()` 再按 Enter，`tests/browser.mjs` 焦点截图单独给 60s；版本号同步到 `package.json`、`package-lock.json`、`index.html` 页脚 `V.0.4.1`、`README.md`。已推 master 与 annotated tag `v0.4.1`。
+3. **已运行验证与真实结果**：本机 `npm test` 150/150、`npm run build`、`git diff --check` 通过；`.work/run-affected.mjs` 对构建产物跑 `specimenChecks` 与 `journey` 均通过。CI：v0.4.0 两次 attempt 分别在 `journey.mjs:149`（toast 异步竞态）、`browser.mjs:107`（focus 截图超时）、`specimen.mjs:33`/`:72`（press 可操作性、复位帧旧合成帧）失败，未部署；v0.4.1 tag run 52923824553 `verify` 与 `deploy` 均 success（deploy 于 15:43 完成）。上线核对：`https://rysta-terminal.pages.dev/` 页脚 `V.0.4.1`，入口 bundle `assets/index-EuGmHQCH.js`（v0.3.0 为 `index-BLYAc_2I.js`），`/specimen` 已在新 bundle 内。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。v0.4.1 master 推送触发的 run 52923810096 在 `tests/periods.mjs:134` 偶发失败（慢速 CI 上 `checkPeriodPosition` 用 `setInterval(16)` 采样 CSS 拾取动画，可能错过 `beside` 帧；v0.3.0 也偶发过同类 `checkPeriodDock`），不影响已成功的 tag 部署；如需继续可把该采样改成 WAAPI 时钟控制或放宽帧采样，再抬一个版本号。`.work/run-affected.mjs`、`.work/ci-master-041.log` 等为过程件。
+5. **关键约束与已排雷结论**：v0.4.0 tag 留在远端对应失败 run，不要移动或重打（Pages `--branch master` 写线，重跑旧 SHA 可能覆盖生产）；发布必须新版本号配新 tag。CI 验证 `v$version` 必须等于 package.json version，页脚、README、lock 一起抬。测试加固只改 tests，不改应用逻辑；"撤销" 提示断言前必须等 toast 文本，帧比较前必须等两帧 rAF，不能依赖 15s 默认超时。
+
 ## 2026-12-31 · 窄屏档案阅读卡顶栏（整站回归通过）
 
 1. **当前总目标与验收标准**：320px 首次开卡、横竖屏切换和三位数编号均无顶栏溢出，拆解、编辑、收回按钮至少 44×44px 且可点。
