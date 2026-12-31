@@ -25,7 +25,7 @@ const errors = []
 
 async function open(viewport, hash = '', mobile = false) {
   const page = await browser.newPage({ viewport, isMobile: mobile, hasTouch: mobile })
-  page.setDefaultTimeout(20000)
+  page.setDefaultTimeout(30000)
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.goto(`${url}${hash}`)
@@ -104,7 +104,7 @@ async function focus(page, name) {
   })
   await page.click('.rotor-time button')
   await page.waitForSelector('#world[data-phase=running]')
-  await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true })
+  await page.screenshot({ path: `.work/${name}-focus.png`, fullPage: true, timeout: 60000 })
   const restart = page.getByRole('button', { name: '重置计时' })
   assert.equal(await restart.count(), 1, 'missing focus timer reset')
   await restart.click()

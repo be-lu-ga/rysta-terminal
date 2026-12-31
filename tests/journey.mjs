@@ -146,6 +146,7 @@ async function tasks(page) {
   await page.click('[data-act=filter][data-index="1"]')
   await page.locator('.slip .check').first().click()
   assert.equal(await page.locator('#panel .entries [inert]').count(), 0)
+  await page.waitForFunction(() => /撤销/.test(document.querySelector('#toast')?.textContent ?? ''))
   assert.match(await page.textContent('#toast'), /撤销/)
   await page.click('#toast button')
   assert.equal((await saved(page)).tasks[0].done, false)

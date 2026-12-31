@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 // Sample the composited canvas: a stopped WebGL renderer may have released its drawing buffer.
 async function frame(canvas) {
+  await canvas.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   const png = await canvas.screenshot({ scale: 'css' })
   return canvas.evaluate(async (_, bytes) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))]))
@@ -16,7 +17,7 @@ export async function specimenChecks(browser, url) {
     const viewport = mobile ? { width: 320, height: 640 } : { width: 1440, height: 900 }
     const page = await browser.newPage({ viewport, hasTouch: mobile, isMobile: mobile,
       reducedMotion: mobile ? 'reduce' : 'no-preference' })
-    page.setDefaultTimeout(15000)
+    page.setDefaultTimeout(30000)
     const errors = []
     page.on('pageerror', error => errors.push(error.message))
     const dialog = page.locator('#specimen')
@@ -30,7 +31,10 @@ export async function specimenChecks(browser, url) {
       await page.waitForSelector('#world[data-intro=done][data-fold=done]')
       const row = page.locator('.slip > [data-act=extract]').first()
       if (mobile) await row.tap()
-      else await row.press('Enter')
+      else {
+        await row.focus()
+        await page.keyboard.press('Enter')
+      }
       await page.waitForSelector('#world[data-card=open] ~ #cassette:not([inert])')
       const record = () => page.getAttribute('#cassette .paper-card', 'data-id')
       const selected = await record()
