@@ -2,7 +2,7 @@
 
 独立浏览器应用。首页是每日工作台，不创建三维地景；任务、专注、账本和随记页面按需加载莫比乌斯环、叶轮、双螺旋和档案阵列。成长档案单独展示年度山脊、每日热力图和历史时间轴，无需启动或检出参考仓库。
 
-线上版本：[rysta-terminal.pages.dev](https://rysta-terminal.pages.dev/)，由 Cloudflare Pages 部署；源码仓库：[be-lu-ga/rysta-terminal](https://github.com/be-lu-ga/rysta-terminal)。当前发布 `v0.5.1`（`package.json` 版本 0.5.1）；推送与 `package.json` 一致的 `v*.*.*` 标签后，GitHub Actions 会运行 `npm run verify`、构建站点并自动部署站点与 Pages Functions。
+线上版本：[rysta-terminal.pages.dev](https://rysta-terminal.pages.dev/)，由 Cloudflare Pages 部署；源码仓库：[be-lu-ga/rysta-terminal](https://github.com/be-lu-ga/rysta-terminal)。当前发布 `v0.5.2`（`package.json` 版本 0.5.2）；推送与 `package.json` 一致的 `v*.*.*` 标签后，GitHub Actions 会运行 `npm run verify`、构建站点并自动部署站点与 Pages Functions。
 
 ## 运行
 

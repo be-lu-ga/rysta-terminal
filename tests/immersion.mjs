@@ -7,8 +7,14 @@ export async function immersionChecks(browser, url) {
     els => els.map(el => Number(getComputedStyle(el).opacity)))
   const awake = async () => assert.deepEqual(await opacity(), [1, 1, 1, 1])
   const idle = async () => {
-    await page.clock.fastForward(6000)
-    assert.ok((await opacity()).every(value => value < .2), 'idle focus controls stayed bright')
+    // Scrolling can make the browser dispatch a synthetic pointermove under the cursor a frame later,
+    // which legitimately wakes the controls. Let real frames drain, then allow one more idle window.
+    await page.waitForTimeout(150)
+    for (let round = 0; round < 3; round++) {
+      await page.clock.fastForward(6000)
+      if ((await opacity()).every(value => value < .2)) return
+    }
+    assert.fail('idle focus controls stayed bright')
   }
   try {
     await page.clock.install()
