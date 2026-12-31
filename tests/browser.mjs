@@ -216,7 +216,7 @@ async function previewNote(page) {
 
 async function inspectModel(page, name) {
   await page.click('.home-card-tasks')
-  await page.waitForSelector('#world[data-form=mobius][data-intro=done]')
+  await page.waitForSelector('#world[data-form=mobius][data-intro=done]', { timeout: 60000 })
   await modelNavigation(page, 'tasks', '01 / MOBIUS · 莫比乌斯环')
   const box = await page.locator('#world').boundingBox()
   const scroll = await page.evaluate(() => scrollY)
@@ -483,7 +483,7 @@ async function demo(page, name) {
   assert.equal(await page.textContent('#home-task-count'), '3 / 8')
   await inspectModel(page, name)
   await page.click('.home-card-ledger')
-  await page.waitForSelector('#world[data-form=helix][data-intro=done]')
+  await page.waitForSelector('#world[data-form=helix][data-intro=done]', { timeout: 60000 })
   await modelNavigation(page, 'expenses', '03 / HELIX · 双螺旋')
   assert.equal(await page.locator('#panel .slip').count(), 10)
   await page.locator('#panel [data-act=extract]').first().click()

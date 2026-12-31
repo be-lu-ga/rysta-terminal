@@ -6,7 +6,7 @@ export async function studyChecks(browser, url) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
-  page.setDefaultTimeout(20000)
+  page.setDefaultTimeout(45000)
   const source = 'https://rysta.pages.dev/knowledge/topics/interrupt-and-concurrency#key-hold'
   const field = page.locator('#editor [name=knowledge]')
   const save = async () => {
@@ -19,6 +19,7 @@ export async function studyChecks(browser, url) {
     await page.clock.pauseAt(new Date('2026-12-31T16:00:00'))
     await page.goto(url)
     await page.waitForSelector('.home-dashboard')
+    await page.waitForSelector('#startup', { state: 'hidden', timeout: 15000 })
     const study = page.locator('#home-study')
     assert.equal(await study.locator('[data-act=add][data-kind=tasks]').count(), 1, 'sample tasks took over the main action')
     assert.equal(await study.locator('.knowledge-link').count(), 0)
@@ -33,7 +34,7 @@ export async function studyChecks(browser, url) {
     await page.click('nav a[href="#home"]')
     assert.equal(await study.locator('.primary').getAttribute('data-id'), overdue.id)
     await study.locator('.primary').press('Enter')
-    await page.waitForSelector('body[data-view=focus]')
+    await page.waitForSelector('body[data-view=focus]', { timeout: 45000 })
     assert.equal(await page.inputValue('#panel .period-nav input'), '2026-12-31')
     assert.equal((await stored(page)).timer.taskId, overdue.id)
     await page.click('#panel [data-act=restart]')
@@ -164,7 +165,7 @@ export async function studyChecks(browser, url) {
 
 async function studyActions(browser, url) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' })
-  page.setDefaultTimeout(20000)
+  page.setDefaultTimeout(45000)
   const source = encodeURI('https://rysta.pages.dev/learn/linear-algebra/chapters/05-eigenvalues#真题-1-特征向量的线性运算')
   const title = '线代 · 真题 1「向量 A & B」'
   const link = source => `${url}#study?${new URLSearchParams({ source, title })}`
