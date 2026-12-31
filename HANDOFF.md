@@ -1,5 +1,13 @@
 # Rysta 的数字终端 · Project Observatory 交接
 
+## 2026-12-31 · v0.5.2 发布上线（标签 CI 通过并部署）
+
+1. **当前总目标与验收标准**：把 12-31 的最新功能（逾期改期与撤销、专注沉浸、首页天气、今日运势与签到等）作为 `v0.5.2` 提交、推送，经标签流水线 verify 后自动部署，线上可见 `V.0.5.2`。
+2. **已完成改动清单**：版本号同步 `package.json`、`package-lock.json`、`index.html` 页脚、`README.md`。为慢速 CI 加固测试：`tests/browser.mjs` 两处 `data-intro=done` 等待放宽到 60 秒；`tests/study.mjs` 默认超时 45 秒、进入首页后等 `#startup` 隐藏、进入专注视图等待 45 秒；`tests/immersion.mjs` 的 `idle()` 先等 150ms 真实帧排空滚动后浏览器补发的 `pointermove`，再最多 3 轮 `fastForward(6000)` 判定沉浸，保留原断言。
+3. **已运行验证与真实结果**：本地 `npm run verify` 退出 0：156/156 单测、1702 模块构建、工作台和全部 21 组浏览器检查通过，日志 `.work/release-0.5.2-verify.log`。推送 `fbbc241 release: v0.5.2` 与标签 `v0.5.2`；标签 run 52967309187 attempt 1 成功（verify + deploy），部署地址 https://bd9b1164.rysta-terminal.pages.dev 。实测线上首页为 `V.0.5.2`，引用的 `assets/index-*.js` 与本地构建一致。
+4. **未完成事项与下一步第一条指令**：`git status --short --branch --untracked-files=all`。发布已完成，无需再动代码；后续功能从 `docs/DEPLOY.md` 的发布规则继续。历史 `v0.5.0`/`v0.5.1` 标签 run 分别因慢速超时失败，未移动或重打。
+5. **关键约束与已排雷结论**：失败标签只增不改，修复必须配新版本号与新标签。CI 在 windows-latest 上跑 Edge 生产回归，比本机慢得多；涉及假时钟和 3D 入场动画的等待要留足冗余，涉及滚动的沉浸测试要允许浏览器补发指针事件。不要为测试方便削弱应用行为。保留个人存档、云端与只读 `_research/`。
+
 ## 2026-12-31 · 逾期改期、专注沉浸、首页天气与今日运势（本地生产验收通过）
 
 1. **当前总目标与验收标准**：首页逾期任务可改期和撤销，专注运行中空闲 5 秒淡化周边，时钟下可查天气、切换城市和阅读今日运势。窄屏可点、跨日更新、演示隔离。
