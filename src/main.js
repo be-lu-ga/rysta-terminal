@@ -648,7 +648,7 @@ function render() {
   library?.update(data.resources)
   if (!active.isConnected && active.dataset.act) {
     const { act, id } = active.dataset
-    focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`) ||
+    focusQuietly(document.querySelector(`#tasks [data-act="${act}"][data-id="${id}"], #home-study [data-act="${act}"][data-id="${id}"], #timer [data-act="${act}"]`) ||
       (act === 'check' || act === 'reschedule' ? $('#action-tabs [aria-pressed=true]') : null))
   }
   syncThemeColor()

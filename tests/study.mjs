@@ -33,6 +33,7 @@ export async function studyChecks(browser, url) {
     await page.click('nav a[href="#focus"]')
     await page.click('#panel [data-act=earlier]')
     await page.click('nav a[href="#home"]')
+    await page.waitForSelector('body[data-view=home]')
     assert.equal(await study.locator('.primary').getAttribute('data-id'), overdue.id)
     await study.locator('.primary').press('Enter')
   await page.waitForSelector('body[data-view=focus]', { timeout: scaledTimeout(45000) })

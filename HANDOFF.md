@@ -1,5 +1,5 @@
 ## 1. 当前总目标与验收标准
-发布 Rysta 数字终端 v0.5.3：随记升级为个人博客（独立 `#notes/<id>` 阅读页、目录、上一篇/下一篇、相关文章、列表摘要与字数），收藏阵列改为六列斜排档案片，成长档案独立成页；四个业务页与收藏、成长在桌面/手机/窄屏可用，演示模式不写入个人存档，标签推送后自动部署到 Cloudflare Pages。
+发布 Rysta 数字终端 v0.5.4：随记升级为个人博客（独立 `#notes/<id>` 阅读页、目录、上一篇/下一篇、相关文章、列表摘要与字数），收藏阵列改为六列斜排档案片，成长档案独立成页；四个业务页与收藏、成长在桌面/手机/窄屏可用，演示模式不写入个人存档，标签推送后自动部署到 Cloudflare Pages。v0.5.4 修复 `#home-study .primary` 在重渲染后丢失键盘焦点导致的 CI 偶发超时。
 
 ## 2. 已完成改动清单
 - `src/data.js`：随记条目支持正文摘要与长文上限，`noteLimit` 提升到 20000 个 UTF-16 代码单元；演示数据补齐随记列表元信息。
@@ -9,7 +9,8 @@
 - `src/engine/archive.js`（新增）：收藏阵列的资源配色与档案片尺寸常量。
 - `src/library-view.js`、`src/library-wall.js`、`src/library-wall.css`：收藏页改为六列斜排档案片与新版筛选布局。
 - `src/engine/{camera,motion,plate,ribbon,surface}.js`、`src/scene.js`、`src/specimen-view.js`：配合收藏页与随记页的场景与取景调整，移除 `src/engine/orbit.js`。
-- `index.html`：主导航把「随记」移到「收藏」之后；页脚版本号更新为 V.0.5.3；命令输入框放开长度限制。
+- `index.html`：主导航把「随记」移到「收藏」之后；页脚版本号更新为 V.0.5.4；命令输入框放开长度限制。
+- `src/main.js`：`render()` 的键盘焦点恢复范围补上 `#home-study [data-act][data-id]`，重渲染替换首页 `.primary` 后仍能恢复焦点；`tests/study.mjs` 点击回首页后先等 `body[data-view=home]`，消除旧节点竞态。
 - `tests/`：新增 `tests/archive.test.js`，改写 `browser.mjs`（独立 URL、目录、刷新恢复、返回保留筛选与滚动、缺失 ID 回退）并同步 `editing/gestures/journey/periods/specimen/soak/metal/assistant/library` 中依赖旧 `#cassette` 结构的断言；删除 `tests/orbit.test.js`。
 
 ## 3. 已运行验证与真实结果
@@ -21,7 +22,7 @@
 
 ## 4. 未完成事项与下一步第一条指令
 1. 提交工作树改动并推送 `master`，等该提交的 Actions `verify` 通过。
-2. 在同一提交上打 `v0.5.3` 标签推送，等待 `verify` 与 `deploy` 都成功。
+2. 在同一提交上打 `v0.5.4` 标签推送，等待 `verify` 与 `deploy` 都成功。
 3. 按 `docs/DEPLOY.md` 第 7 节做上线后检查（首页与静态资源 200、四个业务页可开、专注可开始/暂停/恢复/归档、备份导出恢复、`?demo=1` 不写存档、三档宽度无横向溢出、明暗主题与减少动态正常、`/api/github-calendar` 返回 200 且 `application/json`、云端同步入口显示「未登录」）。
 
 ## 5. 关键约束与已排雷结论
