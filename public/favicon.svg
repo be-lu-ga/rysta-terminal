@@ -1,6 +1,5 @@
-<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rysta">
-  <path d="M2.5 2.5h27v27h-27z" fill="none" stroke="#171819" stroke-width="1.5"/>
-  <path d="M9 24V8h8a4.5 4.5 0 0 1 0 9H9m7 0 7 7" fill="none" stroke="#171819" stroke-width="2.5" stroke-linecap="square"/>
-  <path d="M2.5 29.5h8" fill="none" stroke="#ffef00" stroke-width="2" stroke-linecap="square"/>
-  <path d="M22 2.5h7.5V10" fill="none" stroke="#ff7b00" stroke-width="2" stroke-linecap="square"/>
+<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rysta 的数字终端">
+  <style>@media (prefers-color-scheme: dark) { path { fill: white; } }</style>
+  <path fill="#171819" d="M19.839 21.839a42 42 0 1 1 8.213 63.337l10.8-7.2A30.5 30.5 0 1 0 37.3 22.75L70 50 4 94 48 50Z"/>
+  <path fill="#171819" d="M16.119 26.605a42 42 0 0 0 0 46.79l8.35-8.349a30.5 30.5 0 0 1 0-30.092Z"/>
 </svg>

@@ -8,6 +8,7 @@ import {
   ChartNoAxesCombined, Github, RefreshCw, Library, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning
 } from 'lucide'
 import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, dailyActions, timeLeft, resourceTypes, noteLimit } from './data.js'
+import './article.css'
 
 const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, Maximize, Minimize,
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
@@ -435,7 +436,7 @@ export function panelShell(kind, filters) {
       <div class="entries"></div>
     </section>
     <aside class="blog-side">
-      <div class="blog-profile"><img src="/mark.svg" alt=""><strong>Rysta</strong><div class="blog-stats"></div></div>
+      <div class="blog-profile"><img src="/mark.svg?v=4" alt=""><strong>Rysta</strong><div class="blog-stats"></div></div>
       ${controls}
       <section class="blog-months"><h3>${icon('CalendarCheck')}按月归档</h3><div></div></section>
     </aside>`
@@ -474,40 +475,14 @@ function blogPost(row, index) {
       ${icon('Pencil')}<span>${esc(title)}</span></button>
   </article>`
 }
-function postBlocks(text) {
-  const lines = String(text).split(/\r?\n/)
-  const title = lines.shift()?.trim() || '无标题随记'
-  const blocks = []
-  let paragraph = []
-  const flush = () => {
-    if (!paragraph.length) return
-    blocks.push({ type: 'paragraph', text: paragraph.join('\n') })
-    paragraph = []
-  }
-  for (const line of lines) {
-    const heading = /^(#{1,3})\s+(.+?)\s*$/.exec(line)
-    if (heading) {
-      flush()
-      blocks.push({
-        type: 'heading',
-        level: Math.max(2, heading[1].length),
-        text: heading[2],
-        id: `post-section-${blocks.length + 1}`
-      })
-    } else if (line.trim()) paragraph.push(line)
-    else flush()
-  }
-  flush()
-  return { title, blocks }
-}
 const postLabel = row => row.text.split('\n', 1)[0].trim().slice(0, 96) || '无标题随记'
-export function blogArticle(row, previous, next, related = []) {
-  const { title, blocks } = postBlocks(row.text)
-  const headings = blocks.filter(block => block.type === 'heading')
+export function blogArticle(row, previous, next, related, renderPostBody) {
+  const [first, ...lines] = row.text.split(/\r?\n/)
+  const title = first.trim() || '无标题随记'
+  const { body, headings } = renderPostBody
+    ? renderPostBody(lines.join('\n'))
+    : { body: lines.map(esc).join('<br>'), headings: [] }
   const minutes = Math.max(1, Math.ceil(row.text.length / 400))
-  const body = blocks.map(block => block.type === 'heading'
-    ? `<h${block.level} id="${block.id}">${esc(block.text)}</h${block.level}>`
-    : `<p>${esc(block.text).replaceAll('\n', '<br>')}</p>`).join('')
   const toc = headings.map(block =>
     `<li><button type="button" data-act="jump-post" data-target="${block.id}">${esc(block.text)}</button></li>`).join('')
   const link = row.source ? sourceLink(row.source) : ''

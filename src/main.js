@@ -1,4 +1,5 @@
 import '@fontsource-variable/space-grotesk'
+import { enhanceArticle } from './article.js'
 import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, applyRecap, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink, resourceLink, resourceTags, noteLimit } from './data.js'
 import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, blogIndex, blogArticle, panelShell, renderTimer, editForm, recapForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
 import { ask, localModels, searchNotes } from './models.js'
@@ -274,12 +275,23 @@ function postNeighbors(row) {
     related: all.filter(item => item.id !== row.id && item.source && item.source === row.source).slice(0, 3)
   }
 }
+let renderPostBody, postRenderer
 function renderPost(row) {
+  if (!postRenderer) {
+    postRenderer = Promise.all([import('./post-markdown.js'), import('katex/dist/katex.min.css')]).then(([md]) => {
+      renderPostBody = md.renderPostBody
+      if (postId) paintEntries()
+    }).catch(() => {
+      postRenderer = null
+      if (postId) alertUser('排版加载失败，已显示随记原文')
+    })
+  }
   const scroll = scrollY
   const focused = document.activeElement.matches('.post-title')
   const { previous, next, related } = postNeighbors(row)
-  panel.innerHTML = blogArticle(row, previous, next, related)
+  panel.innerHTML = blogArticle(row, previous, next, related, renderPostBody)
   hydrate(panel)
+  enhanceArticle(panel)
   if (focused) focusQuietly($('.post-title'))
   window.scrollTo(0, scroll)
 }
@@ -492,7 +504,7 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
 window.addEventListener('blur', cancelSwipe)
 let postTouch
 panel.addEventListener('touchstart', e => {
-  postTouch = postId && e.touches.length === 1 && !e.target.closest('.post-toc, button, a') && e.touches[0]
+  postTouch = postId && e.touches.length === 1 && !e.target.closest('.post-toc, button, a, pre, .katex') && e.touches[0]
 }, { passive: true })
 panel.addEventListener('touchend', e => {
   if (!postTouch || !postId) return

@@ -1,6 +1,6 @@
 {
   "name": "rysta-digital-terminal",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "type": "module",
   "private": true,
   "scripts": {
@@ -16,8 +16,16 @@
     "test:model": "node tests/model.mjs"
   },
   "dependencies": {
+    "@expressive-code/core": "^0.44.4",
+    "@expressive-code/plugin-collapsible-sections": "^0.44.4",
+    "@expressive-code/plugin-line-numbers": "^0.44.4",
+    "@expressive-code/plugin-shiki": "^0.44.4",
     "@fontsource-variable/space-grotesk": "^5.2.0",
+    "@mdit/plugin-katex": "^1.2.1",
+    "katex": "^0.19.8",
     "lucide": "^0.545.0",
+    "markdown-it": "^15.3.0",
+    "markdown-it-github-alerts": "^1.0.1",
     "three": "0.187.0"
   },
   "devDependencies": {
