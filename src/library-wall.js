@@ -1,9 +1,9 @@
 import { pad } from './data.js'
 import { esc, hydrate, icon, tool } from './ui.js'
-import { orbitColors } from './engine/orbit.js'
+import { resourceColors, rackWidth, rackHeight } from './engine/archive.js'
 import './library-wall.css'
 
-function orbitLayout(width, height, total) {
+function wallLayout(width, height, total) {
   const below = width < 700 && (width < 450 || height > 400)
   const pitch = height < 380 ? 60 : 68
   const room = below ? (height - Math.max(336, width * .62)) / pitch : (height - 6) / 62
@@ -11,7 +11,7 @@ function orbitLayout(width, height, total) {
   const rail = below ? 0 : Math.min(304, Math.max(164, width * .205), (width - 304) / 2)
   const offset = below ? Math.min(rows, Math.ceil(total / 2)) * pitch / 2 : 0
   const space = height - 2 * offset
-  const scale = Math.min((width - 2 * rail) / 10.8, space / 6.8)
+  const scale = Math.min((width - 2 * rail) / rackWidth, space / rackHeight)
   const middle = width - 2 * rail
   const compactReader = below ? height < 340 : middle < 390 && height < 360
   const roomY = compactReader ? height : space
@@ -22,18 +22,18 @@ function orbitLayout(width, height, total) {
   return { offset, scale, rail, capacity: 2 * rows, cell, compactReader }
 }
 
-function orbitIndex({ rail, offset, capacity }, records, start) {
+function wallIndex({ rail, offset, capacity }, records, start) {
   const page = records.slice(start, start + capacity)
   const style = rail ? `--rail:${rail}px;--rows:${Math.ceil(page.length / 2)}` : `height:${2 * offset}px`
-  return `<div class="orbit-sheet"><span class="orbit-mark" aria-hidden="true"></span></div>
-    <div class="orbit-index ${rail ? 'sides' : 'below'}" style="${style}">${page.map((item, i) =>
-    `<button type="button" data-orbit-row="${item.id}" style="--band:${orbitColors[item.type]}" title="${esc(item.text)}">
+  return `<div class="wall-sheet"><span class="wall-mark" aria-hidden="true"></span></div>
+    <div class="wall-index ${rail ? 'sides' : 'below'}" style="${style}">${page.map((item, i) =>
+    `<button type="button" data-resource-row="${item.id}" style="--band:${resourceColors[item.type]}" title="${esc(item.text)}">
       <small><b>${pad(start + i + 1)}</b>${item.type}<em>${item.unread ? '待读' : '已读'}</em></small>
       <strong>${esc(item.text)}</strong>
     </button>`).join('')}</div>`
 }
 
-// The label follows the orbit while the selected fin unfolds into the reader.
+// The label marks the source slot while the selected fin unfolds into the reader.
 export function projectReader({ cell, width, height, scale, marker, reader }, poses) {
   if (!reader) return
   if (cell.anchor) marker.style.transform = `translate(${cell.anchor.x * scale}px,${-cell.anchor.y * scale}px)`
@@ -53,7 +53,7 @@ function readingCard(item, number, total, cell) {
   const size = `top:${cell.y}px;width:${cell.width}px;height:${cell.height}px;`
   const disabled = total < 2 ? 'disabled' : ''
   return `<article class="library-reader paper-card" aria-label="收藏阅读卡"
-      style="${size}--position:${100 * number / total}%;--signal:${orbitColors[type]}">
+      style="${size}--position:${100 * number / total}%;--signal:${resourceColors[type]}">
     <div class="paper-head">
       <b class="paper-code">${pad(number)}</b><span>${type}<i> · </i>${unread ? '待读' : '已读'}</span>
       <time>${date}</time>
@@ -91,9 +91,9 @@ export function mountWall(root, pages, select, redraw, options) {
       model.hover = -1
       model.hoverSlot = -1
       model.records = records
-      layer.innerHTML = orbitIndex(model, records, start)
+      layer.innerHTML = wallIndex(model, records, start)
       model.buttons = layer.lastElementChild.children
-      model.marker = layer.querySelector('.orbit-mark')
+      model.marker = layer.querySelector('.wall-mark')
     }
     if (refresh || model.selected !== index) {
       model.marker.textContent = index < 0 ? '' : pad(index + 1)
@@ -120,7 +120,7 @@ export function mountWall(root, pages, select, redraw, options) {
   function fit() {
     const width = root.clientWidth, height = root.clientHeight
     if (!width || !height || (model.width === width && model.height === height && model.records.length === records.length)) return false
-    Object.assign(model, orbitLayout(width, height, records.length), { width, height })
+    Object.assign(model, wallLayout(width, height, records.length), { width, height })
     paint(true)
     return true
   }
@@ -128,8 +128,8 @@ export function mountWall(root, pages, select, redraw, options) {
   observer.observe(root)
 
   root.addEventListener('click', e => {
-    const card = e.target.closest('[data-orbit-row]')
-    if (card && (!dragged || !e.detail)) select(card.dataset.orbitRow)
+    const card = e.target.closest('[data-resource-row]')
+    if (card && (!dragged || !e.detail)) select(card.dataset.resourceRow)
   }, options)
   root.addEventListener('pointerdown', e => {
     if (!e.isPrimary || e.button !== 0 || e.target.id === 'world') return
@@ -150,7 +150,7 @@ export function mountWall(root, pages, select, redraw, options) {
       const { buttons } = model
       const hit = !card && model.hit?.(e)
       model.hoverSlot = hit?.slot ?? -1
-      const row = card?.dataset.orbitRow ? start + [...buttons].indexOf(card) : hit?.row ?? -1
+      const row = card?.dataset.resourceRow ? start + [...buttons].indexOf(card) : hit?.row ?? -1
       if (model.hover !== row) {
         buttons[model.hover - start]?.removeAttribute('data-over')
         buttons[row - start]?.setAttribute('data-over', '')

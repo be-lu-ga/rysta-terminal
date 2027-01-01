@@ -48,7 +48,7 @@ async function sync(a, url) {
 
 async function draft(page) {
   await page.click('nav a[href="#notes"]')
-  await page.waitForSelector('#world[data-ready]')
+  await page.waitForSelector('#panel.blog[open] .post')
   assert.equal(await page.getByRole('dialog', { name: '记录档案', exact: true }).count(), 1, 'unnamed archive panel')
   await page.locator('#panel .note-row').first().click()
   assert.equal(await page.getByRole('dialog', { name: '编辑随记', exact: true }).count(), 1, 'unnamed editor')
@@ -122,7 +122,10 @@ async function fallback(page, url) {
   await page.waitForSelector('.rotor-time [aria-label="暂停专注"]')
   assert.ok((await stored(page)).timer.until)
   await page.click('nav a[href="#notes"]')
-  assert.equal(await page.locator('#panel .slip > [data-act=extract]:visible').count(), 0)
+  await page.locator('.post > [data-act=extract]').first().click()
+  await page.waitForSelector('.blog-article .post-title:focus')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.post > [data-act=extract]:focus')
   await page.click('#panel [data-act=add]')
   await page.fill('textarea', '无 WebGL')
   await page.click(save)
@@ -133,13 +136,25 @@ async function fallback(page, url) {
   await page.keyboard.press('Escape')
   await page.click('nav a[href="#tasks"]')
   await page.click('[data-act=filter][data-index="1"]')
+  // The receipt only lives for the length of its animation, so record its seat while it is there.
+  await page.evaluate(() => {
+    window.__receipt = null
+    const list = document.querySelector('#panel .entries')
+    new MutationObserver(() => {
+      const receipt = list.querySelector('.task-exit')
+      if (receipt && !window.__receipt) {
+        const children = [...list.children]
+        window.__receipt = { index: children.indexOf(receipt), count: children.length }
+      }
+    }).observe(list, { childList: true, subtree: true })
+  })
   await page.locator('#panel .check').last().evaluate(button => {
     button.focus()
     button.click()
   })
-  await page.waitForSelector('#panel .entries [inert]')
-  const atEnd = await page.locator('#panel .entries').evaluate(el => el.lastElementChild.inert)
-  assert.ok(atEnd, 'completion feedback moved away from the last task without WebGL')
+  await page.waitForFunction(() => window.__receipt)
+  const receipt = await page.evaluate(() => window.__receipt)
+  assert.equal(receipt.index, receipt.count - 1, 'completion feedback moved away from the last task without WebGL')
 }
 
 async function interruptedScene(page) {
@@ -173,16 +188,25 @@ async function interruptedScene(page) {
   await page.click('#panel [data-act=add]')
   await page.fill('textarea', '中断时的草稿')
   await page.evaluate(() => window.loss.restoreContext())
-  await page.waitForSelector('body[data-scene=ready] #world[data-form=archive][data-fold=done]')
+  await page.waitForSelector('body[data-scene=ready][data-view=notes]')
+  assert.ok(await page.locator('#world').isHidden())
   assert.equal(await page.inputValue('textarea'), '中断时的草稿')
   await page.click(save)
   await page.waitForSelector('#editor', { state: 'hidden' })
   assert.equal((await stored(page)).notes[0].text, '中断时的草稿')
-  await page.locator('.slip > [data-act=extract]').first().click()
-  await page.waitForSelector('#world[data-card=open]')
+  await page.locator('.post > [data-act=extract]').first().click()
+  await page.waitForSelector('.blog-article .post-title:focus')
   await page.evaluate(() => window.loss.loseContext())
-  await page.waitForSelector('body[data-scene=offline] .slip:visible')
+  await page.waitForSelector('body[data-scene=offline] .post-title:focus')
+  assert.equal(await page.textContent('.post-title'), '中断时的草稿')
+  await page.evaluate(() => window.loss.restoreContext())
+  await page.waitForSelector('body[data-scene=ready] .post-title:focus')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('.post > [data-act=extract]:focus')
   assert.notEqual(await page.locator('#panel .panel-controls').evaluate(el => getComputedStyle(el).position), 'fixed')
+  await page.locator('.post > [data-act=extract]').first().click()
+  await page.waitForSelector('.blog-article .post-title:focus')
+  assert.equal(await page.textContent('.post-title'), '中断时的草稿')
 }
 
 export async function editing(browser, url) {

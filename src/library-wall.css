@@ -10,9 +10,9 @@
   container: reader / size;
   pointer-events: none;
 }
-.library-wall:has(#world.magnified) .orbit-index { display: none; }
-.orbit-sheet { position: absolute; inset: 0; transform: var(--passage, none); }
-.orbit-mark {
+.library-wall:has(#world.magnified) .wall-index { display: none; }
+.wall-sheet { position: absolute; inset: 0; transform: var(--passage, none); }
+.wall-mark {
   position: absolute;
   left: 50%;
   top: 50%;
@@ -24,8 +24,8 @@
   font: 600 12px/1.2 var(--mono);
   pointer-events: none;
 }
-.orbit-mark:empty, .orbit-mark:not([style]), [data-index-fold] .orbit-mark { display: none; }
-.orbit-index {
+.wall-mark:empty, .wall-mark:not([style]), [data-index-fold] .wall-mark { display: none; }
+.wall-index {
   position: absolute;
   inset: auto 0 0;
   display: grid;
@@ -33,7 +33,7 @@
   align-content: center;
   pointer-events: none;
 }
-.orbit-index.sides {
+.wall-index.sides {
   top: 0;
   padding-block: 6px;
   grid-auto-flow: column;
@@ -41,14 +41,14 @@
   grid-template-rows: repeat(var(--rows), minmax(0, 80px));
   justify-content: space-between;
 }
-.orbit-index.below {
+.wall-index.below {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-auto-rows: 62px;
 }
 @container reader (height < 380px) {
-  .orbit-index.below { grid-auto-rows: 54px; }
+  .wall-index.below { grid-auto-rows: 54px; }
 }
-.orbit-index button {
+.wall-index button {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: center;
@@ -60,24 +60,24 @@
   text-align: left;
   container-type: size;
 }
-body:not([data-index-fold]) .orbit-index button { pointer-events: auto; }
-.orbit-index button:is(:hover, [data-over], :focus-visible) { border-color: var(--band); }
-.orbit-index button[aria-pressed=true] {
+body:not([data-index-fold]) .wall-index button { pointer-events: auto; }
+.wall-index button:is(:hover, [data-over], :focus-visible) { border-color: var(--band); }
+.wall-index button[aria-pressed=true] {
   background: var(--ink);
   color: var(--inverse);
   box-shadow: none;
 }
-.orbit-index small {
+.wall-index small {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--muted);
   font: 12px/1.2 var(--mono);
 }
-.orbit-index b { padding-left: 7px; border-left: 3px solid var(--band); }
-.orbit-index em { margin-left: auto; font: inherit; }
-.orbit-index [aria-pressed=true] small { color: inherit; }
-.orbit-index strong {
+.wall-index b { padding-left: 7px; border-left: 3px solid var(--band); }
+.wall-index em { margin-left: auto; font: inherit; }
+.wall-index [aria-pressed=true] small { color: inherit; }
+.wall-index strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -88,14 +88,14 @@ body:not([data-index-fold]) .orbit-index button { pointer-events: auto; }
   font-weight: 600;
 }
 @container (height >= 68px) {
-  .orbit-index small { margin-bottom: 3px; }
+  .wall-index small { margin-bottom: 3px; }
 }
 @container (height < 62px) {
-  .orbit-index strong { font-size: 13px; }
+  .wall-index strong { font-size: 13px; }
 }
 @container (width < 120px) {
-  .orbit-index small { gap: 4px; font-size: 11px; }
-  .orbit-index b { padding-left: 4px; }
+  .wall-index small { gap: 4px; font-size: 11px; }
+  .wall-index b { padding-left: 4px; }
 }
 .library-reader.paper-card {
   position: absolute;

@@ -1,4 +1,5 @@
 import { Euler, Quaternion, Vector3 } from 'three'
+import { rackWidth, rackHeight } from './archive.js'
 import { Spring, limit } from '../vendor/yhmx/kinetics.js'
 
 // The station orbit is never baked into the screen-aligned fin coordinates.
@@ -12,8 +13,9 @@ export function frameStation({ tilt, zoom, open, aspect, field }) {
 export function frameRibbon(aspect, { turbine, helix, archive }) {
   const fit = (width, height) => Math.max(width, height * aspect)
   const loop = 1 - turbine - helix - archive
+  const rack = fit(rackWidth, rackHeight)
   const span = fit(10.6, 4.45) * loop
-    + fit(8, 8) * turbine + fit(11, 5.3) * helix + fit(11.75, 8.15) * archive
+    + fit(8, 8) * turbine + fit(11, 5.3) * helix + rack * archive
   // Smooth clearance for rotating fins, including interrupted transitions.
   const turning = 1 - (loop ** 2 + turbine ** 2 + helix ** 2 + archive ** 2)
   // Blades reach the wider tracks before shrinking; the reverse needs room above the dial.
@@ -21,7 +23,7 @@ export function frameRibbon(aspect, { turbine, helix, archive }) {
   return { tilt: 0, span: span * (1 + .08 * turning) + clearance, center: 0 }
 }
 
-export const pickupZoom = view => view === 'library' ? 1 : view === 'notes' ? 1.34 : 1.56
+export const pickupZoom = view => view === 'library' ? 1 : 1.56
 
 // The ribbon lives in camera space. Apply the inverse viewpoint before the
 // pickup pose, so raycasts, projected leaders and the reading plane agree.
@@ -41,9 +43,10 @@ export function createLens(camera) {
     const dx = panX.target * ratio + (toU - u * ratio) * camera.right
     const dy = panY.target * ratio + (toV - v * ratio) * camera.top
     const extra = next - 1
-    panX.target = limit(dx, -4.75 * extra, 4.75 * extra)
+    const reach = (view === 'library' ? rackWidth / 2 : 4.75) * extra
+    panX.target = limit(dx, -reach, reach)
     const axis = view === 'expenses' ? panX.target * Math.tan(.297) : 0
-    const half = (view === 'library' ? 3.25 : view === 'notes' ? 2.7 : 1.6) * extra
+    const half = (view === 'library' ? rackHeight / 2 : 1.6) * extra
     panY.target = limit(dy, axis - half, axis + half)
     scale.target = next
     if (live) {
@@ -85,7 +88,7 @@ export function createLens(camera) {
     const lookX = reduce ? leadX.snap(0) : leadX.step(dt)
     const lookY = reduce ? leadY.snap(0) : leadY.step(dt)
     if (!u && !v && !hot && !lookX && !lookY && !prepare && power === 1 && !dx && !dy) return false
-    const stack = view === 'notes'
+    const stack = view === 'library'
     const push = hot * (1 - prepare)
     const yaw = stack ? .062 : .19
     turn.setFromEuler(angles.set(v * yaw * .72 + face * .13 + lookY * .1,

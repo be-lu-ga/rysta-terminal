@@ -40,17 +40,6 @@ function print(ctx, w, h, view, ink, blueprint) {
   ctx.lineWidth = .8
   ctx.beginPath()
   if (view === 'library') {
-    for (const [r, tilt, slant] of [[4.65, 1.1, -.34], [3.6, .92, .46]]) {
-      const a = r * Math.min(w / 10.8, h / 6.8)
-      ctx.save()
-      ctx.rotate(slant)
-      ctx.moveTo(a, 0)
-      ctx.ellipse(0, 0, a, a * Math.cos(tilt), 0, 0, tau)
-      ctx.moveTo(-a - 12, 0)
-      ctx.lineTo(a + 12, 0)
-      ctx.restore()
-    }
-  } else if (view === 'notes') {
     ctx.rotate(-.18)
     for (let i = -2; i <= 2; i++) ctx.rect(-radius + 4 * i, -radius * .75 + i * 14, radius * 2, radius * 1.5)
   } else if (view === 'expenses') {
@@ -129,18 +118,13 @@ export function createPlate(canvas, ribbon, camera) {
     ctx.strokeStyle = ctx.fillStyle = ink
     ctx.lineWidth = 1
     if (blueprint) {
-      const stride = { tasks: 1, focus: 1, expenses: 3, notes: 6 }[view]
+      const stride = { tasks: 1, focus: 1, expenses: 3, library: 6 }[view]
       ctx.beginPath()
       function trace(first, end, step) {
         ctx.moveTo(x(first), y(first))
         for (let i = first + step; i < end; i += step) ctx.lineTo(x(i), y(i))
       }
-      if (wall) {
-        trace(0, 132, 1)
-        ctx.closePath()
-        trace(132, poses.length / 16, 1)
-        ctx.closePath()
-      } else for (let col = 0; col < stride; col++) {
+      for (let col = 0; col < stride; col++) {
         trace(col, poses.length / 16, stride)
         if (stride === 1) ctx.closePath()
       }

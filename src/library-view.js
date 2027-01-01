@@ -35,14 +35,14 @@ export function mountLibrary(root, redraw) {
   const options = { signal: controller.signal }
   const find = selector => root.querySelector(selector)
   root.hidden = false
-  root.innerHTML = `<section class="library-stage" aria-label="收藏星环">
+  root.innerHTML = `<section class="library-stage" aria-label="收藏阵列">
       <div class="library-head">
         <h1 id="library-title">资源收藏馆</h1><span class="library-total"></span>
         ${filters('library-search')}
         <button class="primary" data-act="add" data-kind="resources">${icon('Plus')}新增收藏</button>
       </div>
       <div class="library-scale">
-        <span class="bars"></span><b>05 / ORBIT</b>
+        <span class="bars"></span><b>05 / ARCHIVE</b>
         <span role="status"></span>
         <button data-clear aria-label="清除筛选">清除筛选${icon('X')}</button>
         <div class="library-pages">
@@ -157,7 +157,7 @@ export function mountLibrary(root, redraw) {
       const reading = e.target.closest('.library-reader')
       wall.turn(e.key === 'ArrowRight' ? 1 : -1)
       if (reading) find('.library-reader a')?.focus({ preventScroll: true })
-      if (e.target.dataset.orbitRow) find('[data-orbit-row][aria-pressed=true]')?.focus({ preventScroll: true })
+      if (e.target.dataset.resourceRow) find('[data-resource-row][aria-pressed=true]')?.focus({ preventScroll: true })
     }
   }, options)
   function search(e) {

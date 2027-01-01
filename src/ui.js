@@ -1,17 +1,17 @@
 import {
   createElement, LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun,
   Maximize, Minimize, Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine,
-  SlidersHorizontal, Sparkles, ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw,
+  SlidersHorizontal, Sparkles, ArrowUp, ArrowLeft, Orbit, Layers, Scan, Play, Pause, RotateCcw,
   Check, X, ArrowRight, Trash2, Download, Upload, Search, Pencil, Info, Flag,
   CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
   ChartNoAxesCombined, Github, RefreshCw, Library, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning
 } from 'lucide'
-import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, dailyActions, timeLeft, resourceTypes } from './data.js'
+import { categories, categoryColors, money, sum, pad, inPeriod, periodRows, shiftPeriod, periodSummary, reviewIntervals, reviewSummary, sessionMinutes, dailyActions, timeLeft, resourceTypes, noteLimit } from './data.js'
 
 const icons = { LayoutGrid, ListChecks, Timer, Wallet, NotebookPen, Moon, Sun, Maximize, Minimize,
   Settings, Plus, ArrowUpRight, ChevronLeft, ChevronRight, ScanLine, SlidersHorizontal, Sparkles,
-  ArrowUp, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
+  ArrowUp, ArrowLeft, Orbit, Layers, Scan, Play, Pause, RotateCcw, Check, X, ArrowRight, Trash2, Download,
   Upload, Search, Pencil, Info, Flag, CircleCheck, ListTodo, BookOpen, Coffee, Car, ShoppingBag, Gamepad2, Ellipsis,
   PanelsTopLeft, Minus, DraftingCompass, CalendarCheck,
   ChartNoAxesCombined, Github, RefreshCw, Library, CloudSun, Cloud, CloudFog, CloudRain, CloudSnow, CloudLightning }
@@ -144,9 +144,10 @@ const taskRow = (r, showDate = false, reschedule = false) => `
   </div>`
 export function noteRow(r, full = false) {
   const [title, ...body] = r.text.split('\n')
+  const excerpt = body.join('\n').trim()
   return `<button class="note-row" data-act="edit" data-kind="notes" data-id="${r.id}">
-    <span>${esc(title)}</span>${r.kind === 'notes' ? '' : `<small>${monthDay(r.date)}</small>`}
-    ${full && body.length ? `<p>${esc(body.join(' '))}</p>` : ''}</button>`
+    <span class="note-title">${esc(title || '无标题随记')}</span><small class="note-meta">${monthDay(r.date)} · ${r.text.length} 字</small>
+    ${full && excerpt ? `<p>${esc(excerpt)}</p>` : ''}</button>`
 }
 export function modelForm(names, query) {
   return `${heading('Sparkles', '本机模型')}
@@ -422,11 +423,126 @@ export function panelShell(kind, filters) {
   }[kind]
   const title = { expenses: '消费账本', tasks: '任务清单', notes: '记录档案', focus: '专注档案' }[kind]
   const budget = kind === 'expenses' ? tool('budget', '设置月预算', 'SlidersHorizontal') : ''
-  return `<div class="panel-controls">
+  const controls = `<div class="panel-controls">
       <h2>${icon(symbols[kind])}<span id="panel-title">${title}</span>${budget}${add}${close}</h2>
       <div class="period-modes" role="group" aria-label="记录周期"></div>
       <div class="period-nav"></div>${filter}
-    </div><div class="entries"></div>`
+    </div>`
+  if (kind !== 'notes') return `${controls}<div class="entries"></div>`
+  return `<section class="feed">
+      <div class="feed-title"><h2>${{ notes: 'Rysta 的随记', tasks: '任务记录', sessions: '专注记录' }[source]}</h2>
+        <span role="status"></span></div>
+      <div class="entries"></div>
+    </section>
+    <aside class="blog-side">
+      <div class="blog-profile"><img src="/mark.svg" alt=""><strong>Rysta</strong><div class="blog-stats"></div></div>
+      ${controls}
+      <section class="blog-months"><h3>${icon('CalendarCheck')}按月归档</h3><div></div></section>
+    </aside>`
+}
+
+export function blogIndex(data, source, rows, range) {
+  const all = data[source], months = new Map()
+  for (const { date } of all) {
+    const key = date.slice(0, 7)
+    months.set(key, (months.get(key) || 0) + 1)
+  }
+  const unit = source === 'notes' ? '篇' : '条'
+  $('.feed-title span').textContent = `${rows.length} ${unit}`
+  $('.blog-stats').innerHTML = `<span><b>${all.length}</b>${labels[source] || '专注'}</span>
+    <span><b>${new Set(all.map(r => r.date)).size}</b>天数</span>
+    <span><b>${months.size}</b>月份</span>`
+  $('.blog-months div').innerHTML = [...months.keys()].sort().reverse().map(month =>
+    `<button data-act="archive-month" data-month="${month}" aria-current="${range.unit === 'month' && range.start.startsWith(month)}">
+      <time datetime="${month}">${month.slice(0, 4)} 年 ${month.slice(5)} 月</time><span>${months.get(month)} ${unit}</span></button>`
+  ).join('') || empty('暂无归档')
+}
+
+function blogPost(row, index) {
+  const { text, date, id, detail, source } = row
+  const first = text.split('\n', 1)[0]
+  const title = first.slice(0, 96) || '无标题随记'
+  const excerpt = text.slice(title.length, title.length + 280).trim()
+  return `<article class="slip post" data-row="${index}" data-id="${id}" data-kind="notes">
+    <div class="post-meta">${icon('NotebookPen')}随记<time datetime="${date}">${date}</time><span>${esc(detail)}</span></div>
+    <button data-act="extract" data-index="${index}" aria-label="阅读 ${esc(title)}">
+      <strong>${esc(title)}</strong>${excerpt ? `<span class="excerpt">${esc(excerpt)}</span>` : ''}
+      <span class="read-link">阅读全文${icon('ArrowRight')}</span>
+    </button>
+    ${sourceLink(source)}
+    <button class="note-row" data-act="edit" data-kind="notes" data-id="${id}" aria-label="编辑 ${esc(title)}">
+      ${icon('Pencil')}<span>${esc(title)}</span></button>
+  </article>`
+}
+function postBlocks(text) {
+  const lines = String(text).split(/\r?\n/)
+  const title = lines.shift()?.trim() || '无标题随记'
+  const blocks = []
+  let paragraph = []
+  const flush = () => {
+    if (!paragraph.length) return
+    blocks.push({ type: 'paragraph', text: paragraph.join('\n') })
+    paragraph = []
+  }
+  for (const line of lines) {
+    const heading = /^(#{1,3})\s+(.+?)\s*$/.exec(line)
+    if (heading) {
+      flush()
+      blocks.push({
+        type: 'heading',
+        level: Math.max(2, heading[1].length),
+        text: heading[2],
+        id: `post-section-${blocks.length + 1}`
+      })
+    } else if (line.trim()) paragraph.push(line)
+    else flush()
+  }
+  flush()
+  return { title, blocks }
+}
+const postLabel = row => row.text.split('\n', 1)[0].trim().slice(0, 96) || '无标题随记'
+export function blogArticle(row, previous, next, related = []) {
+  const { title, blocks } = postBlocks(row.text)
+  const headings = blocks.filter(block => block.type === 'heading')
+  const minutes = Math.max(1, Math.ceil(row.text.length / 400))
+  const body = blocks.map(block => block.type === 'heading'
+    ? `<h${block.level} id="${block.id}">${esc(block.text)}</h${block.level}>`
+    : `<p>${esc(block.text).replaceAll('\n', '<br>')}</p>`).join('')
+  const toc = headings.map(block =>
+    `<li><button type="button" data-act="jump-post" data-target="${block.id}">${esc(block.text)}</button></li>`).join('')
+  const link = row.source ? sourceLink(row.source) : ''
+  const adjacent = (item, label, glyph) => item
+    ? `<button type="button" data-act="open-note" data-id="${item.id}">
+        <small>${label}</small><strong>${esc(postLabel(item))}</strong>${icon(glyph)}
+      </button>` : `<span class="post-nav-empty"><small>${label}</small><strong>没有更多随记</strong></span>`
+  return `<article class="blog-article" data-id="${row.id}">
+    <header class="post-header">
+      <div class="post-toolbar"><button type="button" data-act="back-notes">${icon('ArrowLeft')}返回随记</button>
+        <span>RYSTA / JOURNAL</span>
+        <button type="button" data-act="edit" data-kind="notes" data-id="${row.id}">${icon('Pencil')}编辑</button>
+      </div>
+      <div class="post-kicker">${icon('NotebookPen')}随记专栏</div>
+      <h1 class="post-title" id="panel-title" tabindex="-1">${esc(title)}</h1>
+      <div class="post-meta">
+        <time datetime="${row.date}">${esc(row.date)}</time>
+        <span>${row.text.length} 字</span><span>阅读约 ${minutes} 分钟</span>
+        ${row.detail ? `<span>${esc(row.detail)}</span>` : ''}${link}
+      </div>
+    </header>
+    <div class="post-layout">
+      <div class="post-body">${body || '<p>这篇随记还没有正文。</p>'}</div>
+      <aside class="post-aside">
+        ${toc ? `<nav class="post-toc" aria-label="文章目录"><strong>目录</strong><ol>${toc}</ol></nav>` : ''}
+        <div class="post-note"><span>作者</span><strong>Rysta</strong><small>个人随记 · ${esc(row.date)}</small></div>
+      </aside>
+    </div>
+    <nav class="post-nav" aria-label="文章导航">
+      ${adjacent(previous, '上一篇', 'ArrowLeft')}${adjacent(next, '下一篇', 'ArrowRight')}
+    </nav>
+    ${related.length ? `<section class="post-related"><h2>继续阅读</h2>${related.map(item =>
+      `<button type="button" data-act="open-note" data-id="${item.id}"><span>${esc(postLabel(item))}</span><small>${esc(item.date)}</small>${icon('ArrowRight')}</button>`
+    ).join('')}</section>` : ''}
+  </article>`
 }
 function paperFields(row) {
   const date = `<span><small>DATE</small><b>${esc(row.date)}</b></span>`
@@ -514,9 +630,11 @@ export function entries(data, date, kind, filters, rows, phase, range, ledger) {
     document.querySelectorAll('#panel [data-act=filter] small').forEach((el, i) => { el.textContent = counts[i] })
   }
   if (kind === 'tasks' || kind === 'notes') {
+    if (kind === 'notes' && filters.source === 'notes') return rows.map(blogPost).join('') ||
+      empty(filters.search.trim() ? '没有匹配的随记' : '这段时间还没有随记')
     return rows.map((r, i) => slip(r.kind === 'sessions' ?
       `<button class="note-row" data-act="extract" data-index="${i}"><span>${esc(r.text)}</span></button>`
-      : r.kind === 'tasks' ? taskRow(r) : noteRow(r, true), r, i)).join('') ||
+      : taskRow(r), r, i)).join('') ||
       empty(kind === 'tasks' ? '没有符合条件的任务' : '没有符合条件的记录')
   }
   if (kind === 'expenses') {
@@ -601,7 +719,7 @@ export function recapForm(date, session, task) {
       <div class="recap-note">
         <label for="recap-text">随记（选填）</label>
         <input name="date" type="date" aria-label="随记日期" min="0001-01-01" max="9999-12-31" value="${date}">
-        <textarea id="recap-text" name="text" rows="2" maxlength="4000" autofocus placeholder="学到了什么？还有哪里没想通？"></textarea>
+        <textarea id="recap-text" name="text" rows="6" maxlength="${noteLimit}" autofocus placeholder="学到了什么？还有哪里没想通？"></textarea>
       </div>
       <div class="recap-review">
         <div class="review-caption"><span id="review-title">下次复习</span><output name="reviewDate">从今天起</output></div>
@@ -647,7 +765,7 @@ export function editForm(kind, date, row, study) {
         <option value="local">本机存档（未登录）</option>
       </select></label>` : targets ? `<div class="study-destination"><b>保存到本机存档</b>
         <small>未检测到已打开的账号副本。</small></div>` : ''}
-      ${kind === 'notes' ? `<label>随记内容<textarea name="text" rows="7" maxlength="4000" required autofocus>${text}</textarea></label>` :
+      ${kind === 'notes' ? `<label>随记内容<textarea name="text" rows="18" maxlength="${noteLimit}" required autofocus>${text}</textarea></label>` :
         `<label>${expense ? '支出项目' : '任务名称'}<input name="text" maxlength="100" required autofocus value="${text}"></label>`}
       ${expense ? `<div class="pair"><label>金额 (¥)<input name="amount" inputmode="decimal" aria-required="true" aria-describedby="amount-error"
         value="${row ? (row.cents / 100).toFixed(2) : ''}" placeholder="0.00">

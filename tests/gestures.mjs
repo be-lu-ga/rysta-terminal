@@ -85,9 +85,14 @@ export async function gestures(browser, url) {
       const world = await page.locator('#world').boundingBox()
       const paper = await card.boundingBox()
       const nav = await page.locator('nav').boundingBox()
-      const above = paper.y - Math.max(0, world.y)
-      assert.ok(above >= 100 || paper.x - world.x >= 250, 'reading card covers the break')
-      assert.ok(paper.y >= 0 && paper.x >= 0 && paper.x + paper.width <= world.width, 'reader outside viewport')
+      if (world) {
+        const above = paper.y - Math.max(0, world.y)
+        assert.ok(above >= 100 || paper.x - world.x >= 250, 'reading card covers the break')
+      } else {
+        const header = await page.locator('body > header').boundingBox()
+        assert.ok(paper.y >= header.y + header.height, 'header covers the reader')
+      }
+      assert.ok(paper.y >= 0 && paper.x >= 0 && paper.x + paper.width <= page.viewportSize().width, 'reader outside viewport')
       assert.ok(paper.y + paper.height <= nav.y, 'navigation covers the reading controls')
       return paper
     }
@@ -142,64 +147,92 @@ export async function gestures(browser, url) {
     await page.setViewportSize({ width: 320, height: 640 })
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } })
-    const touchTargets = buttons => buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)
+    const touchTargets = buttons => buttons.length > 0 && buttons.every(b => b.offsetWidth >= 44 && b.offsetHeight >= 44)
     const periodButtons = page.locator('.period-modes:visible button')
     await page.tap('.home-dashboard [data-period=week]')
     assert.ok(await periodButtons.evaluateAll(touchTargets), 'workspace period button shrank on selection')
     await page.goto(`${url}?demo=1#notes`)
     // A hash change alone does not reload the demo's motion preference.
     await page.reload()
-    await page.waitForSelector(closed)
+    await page.waitForSelector('#panel.blog[open] .post')
+    assert.ok(await page.locator('#world').isHidden())
     const fits = el => el.scrollWidth <= el.clientWidth + 1
-    assert.ok(await page.locator('.figure').evaluate(fits), 'inspection tools overflow at 320px')
+    assert.ok(await page.locator('#panel.blog').evaluate(fits), 'blog overflows at 320px')
     await page.tap('#panel [data-period=month]')
     assert.ok(await periodButtons.evaluateAll(touchTargets), 'panel period button shrank on selection')
-    assert.ok(await page.locator('.lens-controls button,.slip > [data-act=extract]').evaluateAll(touchTargets))
+    assert.ok(await page.locator('.post > button').evaluateAll(touchTargets), 'small article control at 320px')
     await page.locator('.slip > [data-act=extract]').last().tap()
-    await page.waitForSelector('#world[data-card=open]')
-    await checkReader()
+    const article = page.locator('.blog-article')
+    await article.waitFor()
+    const post = () => article.getAttribute('data-id')
+    const original = await post()
+    assert.ok(await card.isHidden())
+    assert.ok(await page.locator('.post-toolbar button').evaluateAll(touchTargets))
+    assert.equal(await page.innerText('.post-note strong'), 'Rysta')
+    assert.ok(await page.locator('.post-note').isVisible())
+    assert.ok(await page.locator('.post-title').evaluate(el => el.getBoundingClientRect().bottom <
+      document.querySelector('header nav').getBoundingClientRect().top), 'article title below the fold')
+    assert.equal(await page.locator('.post-nav').evaluate(el => getComputedStyle(el).position), 'static')
+    const next = await page.locator('.post-nav button').last().getAttribute('data-id')
+    await touch('touchStart', [210], 292)
+    await touch('touchMove', [100], 292)
+    await touch('touchEnd', [])
+    await page.waitForSelector(`.blog-article[data-id="${next}"]`)
+    assert.notEqual(await post(), original, 'swiping the article did not turn the page')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector(`.blog-article[data-id="${original}"]`)
     await idle('reduced-motion reading')
-    assert.ok(await card.locator('.paper-head').evaluate(fits), 'archive card header overflows at 320px')
-    assert.ok(await page.locator('#cassette button').evaluateAll(touchTargets))
-    const selected = await record()
-    await page.tap('#cassette [data-act=edit]')
+    await page.tap('.post-toolbar [data-act=edit]')
     assert.ok(await page.locator('#editor textarea').evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16),
       'mobile editor text is smaller than 16px')
     await page.setViewportSize({ width: 320, height: 330 })
-    await page.fill('#editor textarea', '长随记\n' + '纵向滚动测试\n'.repeat(60))
+    await page.fill('#editor textarea', '长随记\n# 采样\n' + '纵向滚动测试\n'.repeat(30) +
+      '\n## 结果\n' + '测试正文\n'.repeat(30))
     assert.ok(await page.locator('#editor').evaluate(fits), 'editor overflows the narrow viewport')
     await page.tap('#editor [type=submit]')
+    await page.waitForSelector('#editor', { state: 'hidden' })
     await page.setViewportSize({ width: 320, height: 640 })
     assert.ok(await page.evaluate(() => document.querySelector('#toast').getBoundingClientRect().bottom <=
       document.querySelector('nav').getBoundingClientRect().top), 'toast overlaps navigation in the safe area')
-    const text = await page.locator('.paper-text').boundingBox()
+    assert.deepEqual(await page.locator('.post-toc button').allTextContents(), ['采样', '结果'])
+    await page.tap('.post-toc button:has-text("结果")')
+    await page.waitForFunction(() => {
+      const heading = document.querySelector('.post-body h2:last-of-type').getBoundingClientRect()
+      return heading.top >= document.querySelector('body > header').getBoundingClientRect().bottom && heading.bottom < innerHeight
+    })
+    const beforeDrag = await page.evaluate(() => scrollY)
+    assert.ok(beforeDrag > 0)
     const drag = (type, offset) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: offset === undefined ? [] : [{ x: 160, y: text.y + 90 - offset, id: 0 }]
+      type, touchPoints: offset === undefined ? [] : [{ x: 160, y: 340 - offset, id: 0 }]
     })
     await drag('touchStart', 0)
     await drag('touchMove', 30)
     await drag('touchMove', 70)
     await drag('touchEnd')
-    await page.waitForFunction(() => document.querySelector('.paper-text').scrollTop > 0)
-    assert.equal(await record(), selected)
+    await page.waitForFunction(y => scrollY > y, beforeDrag)
+    assert.equal(await post(), original)
     await page.setViewportSize({ width: 667, height: 375 })
-    await page.waitForSelector('#world[data-reader=side]')
-    await checkReader()
-    assert.equal(await record(), selected)
-    assert.ok(await page.locator('.paper-head').evaluate(fits))
-    assert.ok(await page.locator('.paper-foot').evaluate(fits))
+    assert.equal(await post(), original)
+    assert.ok(await article.evaluate(fits))
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: {} })
     await cdp.detach()
     for (const width of [900, 901, 1119, 1120, 1440, 1920, 361, 320]) {
       await page.setViewportSize({ width, height: 680 })
       await page.waitForFunction(() => {
-        const box = document.querySelector('#cassette').getBoundingClientRect()
-        const world = document.querySelector('#world').getBoundingClientRect()
-        return Math.abs(box.x + box.width / 2 - world.x - world.width / 2) < 1 && box.width > 280
+        const box = document.querySelector('.blog-article').getBoundingClientRect()
+        return Math.abs(box.x + box.width / 2 - innerWidth / 2) < 1 && box.width > 280
       })
-      assert.equal(await record(), selected)
-      assert.ok(await card.locator('.paper-head').evaluate(fits), `archive card header overflows at ${width}px`)
-      assert.ok(await page.locator('.paper-foot').evaluate(fits))
+      assert.equal(await post(), original)
+      assert.ok(await article.evaluate(fits), `article overflows at ${width}px`)
+      assert.ok(await page.locator('.post-toolbar').evaluate(fits))
+      assert.ok(await page.locator('.post-nav').evaluate(fits))
+      if (width === 1440) {
+        assert.ok(await page.evaluate(() => {
+          const toc = document.querySelector('.post-toc')
+          scrollTo(0, document.querySelector('.post-layout').getBoundingClientRect().top + scrollY)
+          return toc.getBoundingClientRect().bottom <= document.querySelector('.post-note').getBoundingClientRect().top
+        }), 'sticky table of contents covers the author')
+      }
     }
     assert.deepEqual(failures, [])
   } finally {

@@ -164,6 +164,7 @@ export async function smartCaptureChecks(browser, url) {
     const query = page.locator('#query')
     await quickCapture(page)
     assert.deepEqual(await saved(), before)
+    const longNote = '实验观察'.repeat(1250)
     for (const [input, kind, text, amount, category] of [
       ['今天中饭花了十八块五', 'expenses', '中饭', '18.5', '餐饮'],
       ['点了2杯奶茶共26元', 'expenses', '2杯奶茶', '26', '餐饮'],
@@ -171,7 +172,8 @@ export async function smartCaptureChecks(browser, url) {
       ['明早九点开会', 'tasks', '早上九点开会'],
       ['明天记得交电费', 'tasks', '交电费'],
       ['收到退款30元', 'notes', '收到退款30元'],
-      ['外卖还没到', 'notes', '外卖还没到']
+      ['外卖还没到', 'notes', '外卖还没到'],
+      [longNote, 'notes', longNote]
     ]) {
       await query.fill(input)
       await query.press('Enter')

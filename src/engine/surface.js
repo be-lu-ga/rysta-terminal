@@ -39,37 +39,6 @@ export function archiveInsert() {
   })
 }
 
-export function planetSurface() {
-  return new ShaderMaterial({
-    vertexShader: `
-      varying vec3 globe, facing;
-      void main() {
-        globe = normal;
-        facing = normalMatrix * normal;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-      }
-    `,
-    fragmentShader: `
-      varying vec3 globe, facing;
-      void main() {
-        // The cloud belts rotate with the planet; the sunlight stays on the upper left.
-        vec3 p = normalize(globe), n = normalize(facing);
-        float eddy = sin(7.0 * p.x + 4.0 * p.z + 2.0 * sin(8.0 * p.y - 3.0 * p.x));
-        float lat = p.y + 0.032 * eddy + 0.009 * sin(p.z * 27.0 + p.x * 11.0 + eddy);
-        float belt = 0.5 + 0.32 * sin(16.0 * lat + 1.6 * sin(6.0 * lat)) + 0.18 * sin(42.0 * lat);
-        vec3 clouds = mix(vec3(0.28, 0.32, 0.48), vec3(0.94, 0.89, 0.79), belt);
-        clouds += 0.06 * sin(91.0 * lat + eddy) * (1.0 - smoothstep(0.01, 0.04, fwidth(lat)));
-        float sun = dot(n, normalize(vec3(-0.85, 0.58, 0.32)));
-        float light = smoothstep(-0.19, 0.42, sun) * (0.33 + 0.8 * max(sun, 0.0));
-        float rim = pow(1.0 - max(n.z, 0.0), 3.0);
-        vec3 color = clouds * (0.055 + light) + vec3(0.29, 0.43, 0.74) * rim * (0.3 + light);
-        gl_FragColor = vec4(color, 1.0);
-        #include <colorspace_fragment>
-      }
-    `
-  })
-}
-
 // Keep the frost attached to the moving plate. Use its physical dimensions so
 // long ledger bridges and thin fan blades have the same grain size.
 export function brushedMetal(pointerLight, archiveFade) {

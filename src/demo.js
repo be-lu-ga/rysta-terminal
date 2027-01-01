@@ -50,6 +50,7 @@ export function demoData(date, reduce) {
     note(2, '错题本 · 节点电压法\n先标参考节点和电流方向，列完方程再代入数值。'),
     note(3, '实验台整理\n跳线按长度收好。常用电阻单独放一格，盒盖内侧贴色环表。'),
     note(5, '周末散步路线\n从图书馆出发，沿操场走两圈，再去食堂。'))
+  data.notes.forEach((row, index) => { row.id = `demo-note-${index}` })
   const resource = (days, type, text, url, tags, unread) => ({ id: id(), date: ago(days), type, text, url, tags, unread })
   data.resources = [
     resource(0, '视频', '傅里叶变换 · 从波形到频谱', 'https://www.3blue1brown.com/lessons/fourier-transforms/', ['信号处理', '3Blue1Brown'], true),

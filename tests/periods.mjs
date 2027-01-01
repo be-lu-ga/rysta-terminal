@@ -275,7 +275,8 @@ export async function periodChecks(browser, url) {
     for (const [view, n] of Object.entries({ tasks: 10, focus: 6, expenses: 6, notes: 7 })) {
       await page.click(`.home-card[href="#${view}"]`)
       await page.waitForSelector('#panel [data-period=week][aria-pressed=true]')
-      await page.waitForSelector('#world[data-fold=done][data-intro=done]')
+      if (view === 'notes') assert.ok(await page.locator('#world').isHidden())
+      else await page.waitForSelector('#world[data-fold=done][data-intro=done]')
       assert.equal(await page.getAttribute('#panel .period-nav time', 'title'), '2026-12-28 至 2027-01-03')
       if (view === 'focus') {
         assert.equal(await page.locator('.session').count(), n)
@@ -318,6 +319,15 @@ export async function periodChecks(browser, url) {
             assert.ok(await source.evaluate(el => el === document.activeElement))
             assert.equal(await page.getAttribute('nav [aria-current=page]', 'href'), '#notes')
             assert.equal(await page.getAttribute('#panel [aria-pressed=true]', 'data-period'), 'week')
+            if (kind !== 'notes') {
+              const first = page.locator('.slip').first()
+              const id = await first.getAttribute('data-id')
+              await first.locator('> [data-act=extract]').click()
+              await page.waitForSelector(`#cassette .paper-card[data-kind="${kind}"][data-id="${id}"] .paper-text:focus`)
+              assert.equal(new URL(page.url()).hash, '#notes')
+              await page.keyboard.press('Escape')
+              await page.waitForSelector(`.slip[data-id="${id}"] > [data-act=extract]:focus`)
+            }
           }
           await page.fill('.search input', '串口')
           assert.equal(await count(), 2)
@@ -325,10 +335,18 @@ export async function periodChecks(browser, url) {
         const slide = page.locator('.slip').first()
         const id = await slide.getAttribute('data-id')
         await slide.locator('> [data-act=extract]').click()
-        await page.waitForSelector('#world[data-card=open]')
-        assert.equal(await page.getAttribute('.paper-card', 'data-id'), id)
+        if (view === 'notes') {
+          await page.waitForSelector(`.blog-article[data-id="${id}"] .post-title:focus`)
+          await page.click('[data-act=back-notes]')
+          await page.waitForSelector('#panel [data-period=week][aria-pressed=true]')
+          assert.equal(await page.inputValue('.search input'), '串口')
+        } else {
+          await page.waitForSelector('#world[data-card=open]')
+          assert.equal(await page.getAttribute('.paper-card', 'data-id'), id)
+        }
         await step('later')
-        await page.waitForSelector('#world[data-card=closed]')
+        if (view === 'notes') assert.ok(await page.locator('#cassette').isHidden())
+        else await page.waitForSelector('#world[data-card=closed]')
         assert.equal(await count(), 0)
         assert.ok(await page.locator('#panel [data-act=later]').evaluate(el => el === document.activeElement))
         await step('present')

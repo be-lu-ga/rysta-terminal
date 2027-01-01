@@ -3,8 +3,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { smooth, Spring } from '../vendor/yhmx/kinetics.js'
 import { createDrive, createPickup, createSignals } from './motion.js'
 import { createLens, pickupZoom } from './camera.js'
-import { archiveInsert, brushedMetal, planetSurface } from './surface.js'
-import { orbitColors, orbitPose, orbitSegments } from './orbit.js'
+import { archiveInsert, brushedMetal } from './surface.js'
+import { resourceColors, rackHeight } from './archive.js'
 
 const count = 240
 const half = count / 2
@@ -23,10 +23,11 @@ export const recordColor = (row, index, level = 0) => row.kind === 'notes' ? not
 const tau = Math.PI * 2
 export const FOLD_DURATION = 1.22
 const mix = T.MathUtils.lerp
-export const formFor = view => ({ tasks: 'mobius', focus: 'turbine', expenses: 'helix', notes: 'archive',
-  library: 'orbit' })[view] ?? 'station'
-export function recordAt(slot, size, view) {
+export const formFor = view => ({ tasks: 'mobius', focus: 'turbine', expenses: 'helix', library: 'archive' })[view] ?? 'station'
+export function recordAt(slot, size, view, selected = -1) {
   if (!size) return -1
+  // Beyond the physical capacity, reserve the selected record's nearest slot.
+  if (size > count && selected >= 0 && slot === slotAt(selected, size)) return selected
   // Keep the two strands and their bridge together while there is room for every bill.
   if (view === 'expenses' && size <= links) slot = Math.floor(slot / 3) * 3 + 1
   return Math.floor((slot + .5) * size / count)
@@ -53,9 +54,9 @@ export function createFold() {
     weights[2] = mix(start[2], Number(form === 'turbine'), p)
     return { helix: weights[0], archive: weights[1], turbine: weights[2] }
   }
-  function motion(i, orbitCard) {
-    if (orbitCard) {
-      const enter = form === 'orbit'
+  function motion(i, wallCard) {
+    if (wallCard) {
+      const enter = form === 'archive'
       const t = (enter ? age : 1 - age) - .05
       const travel = smooth(t / .76), turn = smooth(t / .68), size = smooth((t - .42) / .48)
       return enter ? { travel, turn, size } : { travel: 1 - travel, turn: 1 - turn, size: 1 - size }
@@ -132,8 +133,6 @@ export function createRibbon(camera, label) {
   // Bodies and spines share the same bevels, finish and depth-sorted reflections.
   const files = batch(root, plates.material, plates.geometry, capacity)
   files.renderOrder = -1
-  const core = new T.Mesh(new T.SphereGeometry(.48, 48, 32), planetSurface())
-  root.add(core)
   const insert = batch(root, archiveInsert(), new T.PlaneGeometry(), capacity)
   insert.geometry.setAttribute('polyShape', polyShapes)
   insert.instanceMatrix = files.instanceMatrix
@@ -172,6 +171,8 @@ export function createRibbon(camera, label) {
   const color = new T.Color(), ink = new T.Color(), paint = new T.Color()
   const flat = new T.Quaternion()
   let rows = [], view, selected = -1, hover = -1, picked = -1, near = -1, rotorHover = -1
+  let wallSelection = -1
+  const rowAt = i => recordAt(i, rows.length, view, wallSelection)
   let hoverSlot = -1, hoverAge = 0
   let ledgerAngle = 0, cardWidth, cardHeight, latchAge = 0
   let driftAge = 0, mouse
@@ -206,10 +207,12 @@ export function createRibbon(camera, label) {
     hinge.turned = progress
   }
   function prepareWall(wall, dt, reduce) {
-    if (wall.bands?.size !== wall.records.length || wall.bands.selected !== wall.selected) {
-      wall.bands = orbitSegments(wall.records.length, wall.selected)
+    if (rows !== wall.records) {
+      rows = wall.records
+      signals.sync(rows, view, '', recordAt)
     }
-    const slot = wall.bands.rows[wall.picked] === wall.selected ? wall.picked : wall.bands.slot
+    wallSelection = wall.selected
+    const slot = wallSelection < 0 ? -1 : wall.picked ?? slotAt(wallSelection, rows.length)
     const snap = reduce || !wall.pickup || !fold.done
     wall.pickup ??= createPickup()
     const pick = wall.pickup(slot, dt, snap, .58, true)
@@ -217,34 +220,11 @@ export function createRibbon(camera, label) {
     if (cell.slot !== pick.slot) cell.landing = null
     cell.slot = pick.slot
     wall.open = smooth(pick.progress)
-    // In portrait the reader docks below the orbit. Keep both tracks and the hub in the exposed space.
+    // Keep the complete rack above the reader on portrait screens.
     const room = cell.y - cell.height / 2
     const retreat = offset && wall.open
-    wall.fit = mix(1, T.MathUtils.clamp(room / (6.8 * scale), 0, 1), retreat)
+    wall.fit = mix(1, T.MathUtils.clamp(room / (rackHeight * scale), 0, 1), retreat)
     wall.center = mix(offset, (height - room) / 2, retreat) / scale
-  }
-  function positionOrbit(part, wall) {
-    part.position.multiplyScalar(wall.fit)
-    part.scale.multiplyScalar(wall.fit)
-    part.position.y += wall.center
-  }
-  function wallPose(i, wall, time) {
-    const row = wall.bands.rows[i], item = wall.records[row]
-    const over = row >= 0 && row === wall.hover
-    const active = row >= 0 && row === wall.selected
-    const emphasis = active || over ? 1 : 0
-    const shade = orbitPose(fin, i, time, emphasis)
-    color.setHex(steel).lerp(paint.setHex(silver), shade)
-    if (item) {
-      if (!item.unread) fin.scale.x *= .65
-      ink.set(orbitColors[item.type])
-      color.lerp(ink, item.unread ? .82 : .58)
-      if (active) ink.setHex(0xc9c1ff)
-      if (emphasis) lights[i] = over ? .55 : .36
-    } else {
-      fin.scale.set(.085, .19, .06)
-      ink.setHex(graphite)
-    }
   }
   // Centre each band on the same slot used by the list and the pickup animation.
   function tintRecord(i, index, level) {
@@ -254,12 +234,10 @@ export function createRibbon(camera, label) {
     const distance = Math.abs(i + .5 - (index + .5) * span)
     const band = smooth(1 - distance / T.MathUtils.clamp(span / 2, 2, 14))
     if (!band) return
-    const note = row.kind === 'notes'
-    const tint = recordColor(row, index, level)
-    color.lerp(paint.setHex(tint), band * (note ? .76 + .23 * Math.min(1, level) : .78))
+    color.lerp(paint.setHex(recordColor(row, index, level)), band * .78)
   }
   // Guide the spray to the nearest exposed edge, keeping the launch point on the actual track.
-  function orbitLanding({ cell, scale, rail, compactReader }, unit) {
+  function wallLanding({ cell, scale, rail, compactReader }, unit) {
     if (cell.landing) return cell.landing
     const width = camera.right - (compactReader ? 0 : rail || 0) / scale
     const x = cell.width / (2 * scale), y = camera.top - (cell.y - cell.height / 2) / scale
@@ -276,21 +254,21 @@ export function createRibbon(camera, label) {
       } else endY = (Math.sign(endY) || 1) * (y + pad)
     }
     const landing = { endX, endY, unit }
-    // Once airborne, do not switch sides as the rotating break passes behind the reader.
+    // Once airborne, do not switch sides while the sheet moves behind the reader.
     if (rail) cell.landing = landing
     return landing
   }
-  function transit(i, orbitCard) {
+  function transit(i, wallCard) {
     const from = origins[i]
-    const { travel, turn, size } = fold.motion(i, orbitCard)
+    const { travel, turn, size } = fold.motion(i, wallCard)
     const arc = travel * (1 - travel)
     delta.subVectors(fin.position, from.position)
-    if (orbitCard) {
+    if (wallCard) {
       fin.position.addScaledVector(delta, travel - 1)
       fin.position.x -= delta.y * arc * .23
       fin.position.y += delta.x * arc * .23
       fin.scale.lerp(from.size, 1 - size)
-    } else if (view === 'notes') {
+    } else if (view === 'library') {
       // Line up across the six lanes first, then slide along each lane as the spine extends.
       fin.position.lerp(from.position, 1 - turn)
       fin.position.addScaledVector(fileAxis, delta.dot(fileAxis) * (travel - turn))
@@ -330,7 +308,7 @@ export function createRibbon(camera, label) {
   }
   function advancePickup(dt, reduce) {
     const travel = Math.abs(nextBend?.offset ?? toCrossing(picked)) / (half / 2)
-    const arrival = view === 'tasks' ? .7 + .18 * travel : view === 'notes' ? .82 : .76
+    const arrival = view === 'tasks' ? .7 + .18 * travel : view === 'library' ? .82 : .76
     const reading = pickup(fold.done ? picked : -1, dt, reduce, arrival, paging)
     // Keep the outgoing sheet on its own route until the next slot takes over.
     if (reading.slot === picked) {
@@ -344,18 +322,16 @@ export function createRibbon(camera, label) {
   }
   function slotDistance(i, center) {
     if (center < 0) return Infinity
-    if (view === 'notes') return Math.hypot(Math.floor(i / 6) - Math.floor(center / 6), 2.8 * (i % 6 - center % 6))
+    if (view === 'library') return Math.hypot(Math.floor(i / 6) - Math.floor(center / 6), 2.8 * (i % 6 - center % 6))
     return Math.min(Math.abs(i - center), count - Math.abs(i - center))
   }
-  // The two library tracks wrap separately and have no registration tabs.
-  function splitFin(id, slot, first, flight, pull, unit, reduce) {
-    const orbit = view === 'library'
-    if (slot < 0 || flight <= .09 || (orbit ? (id < 132) !== (slot < 132) : id >= first && id < first + 7)) return false
-    const step = view === 'notes' ? 6 : view === 'expenses' ? 3 : 1
+  // File neighbours follow the same lane, without wrapping between its ends.
+  function splitFin(id, slot, first, flight, pull, unit, reduce, wall) {
+    if (slot < 0 || flight <= .09 || id === slot || (!wall && id >= first && id < first + 7)) return false
+    const step = view === 'library' ? 6 : view === 'expenses' ? 3 : 1
     if ((id - slot) % step) return false
-    const loop = orbit ? (slot < 132 ? 132 : 108) : count
-    const gap = step === 1 ? (id - slot + 1.5 * loop) % loop - loop / 2 : id - slot
-    const tabs = orbit ? 0 : gap > 0 ? first + 6 - slot : slot - first
+    const gap = step === 1 ? (id - slot + 1.5 * count) % count - count / 2 : id - slot
+    const tabs = wall ? 0 : gap > 0 ? first + 6 - slot : slot - first
     const rank = Math.floor((Math.abs(gap) - tabs - 1) / step)
     const cuts = divisions[rank]
     if (!cuts) return false
@@ -416,7 +392,7 @@ export function createRibbon(camera, label) {
     const inset = unit * .85
     let endX = T.MathUtils.clamp(startX, inset - camera.right, camera.right - inset)
     let endY = T.MathUtils.clamp(startY, inset - camera.top, camera.top - inset)
-    if (wall) ({ endX, endY, unit } = orbitLanding(wall, unit))
+    if (wall) ({ endX, endY, unit } = wallLanding(wall, unit))
     // Use the outgoing fin's clock in both directions, including an interrupted page turn.
     for (let i = 0; i < shardLayout.length; i++) {
       const [x, y, z, length] = shardLayout[i]
@@ -488,8 +464,8 @@ export function createRibbon(camera, label) {
       prepareWall(wall, dt, reduce)
       mouse = wall.light && { x: wall.light.x * 2 / wall.width - 1, y: 1 - wall.light.y * 2 / wall.height }
     }
-    const orbitSlot = wall ? wall.cell.slot : outgoingSlot
-    const cutSlot = wall ? orbitSlot : slot, cutProgress = wall ? wall.open : flight
+    const wallSlot = wall ? wall.cell.slot : outgoingSlot
+    const cutSlot = wall ? wallSlot : slot, cutProgress = wall ? wall.open : flight
     if (mouse) pointerLight.set(mouse.x * camera.right, mouse.y * camera.top, 0)
     shine.target = Number(!!mouse)
     pointerLight.z = reduce ? shine.snap() : shine.step(dt)
@@ -500,14 +476,6 @@ export function createRibbon(camera, label) {
     const pull = reduce || slot < 0 ? tug.snap(0) : tug.step(dt) * face
     const push = bend ? prepare * mix(bend.approach, 1, face) : prepare
     const framing = lens.update(view, dt, reduce, wall?.offset ? wall.open : push * approach, face * approach, pull)
-    core.visible = !!wall
-    if (wall) {
-      core.position.set(0, 0, 0)
-      core.rotation.set(.14, reduce ? 0 : time * .055, .27, 'ZXY')
-      core.scale.setScalar(smooth((fold.progress - .52) / .48))
-      if (framing) lens.apply(core)
-      positionOrbit(core, wall)
-    }
     if (picked >= 0) {
       cardWidth = label.offsetWidth
       cardHeight = label.offsetHeight
@@ -524,17 +492,18 @@ export function createRibbon(camera, label) {
       : (finished ? 0x436f5b : paused ? 0x507386 : 0x986435)
     const gauge = smooth((weights.turbine - .92) / .08) * smooth((intro - .6) / .4)
     if (!reduce && slot < 0 && selected < 0 && hover < 0) ledgerAngle += dt * .31
-    const active = selected >= 0 ? selected : hover
-    const probe = active < 0 ? rotorHover : picked >= 0 ? picked : near >= 0 ? near : slotAt(active, rows.length)
+    const active = wall ? wall.hover : selected >= 0 ? selected : hover
+    const pointedSlot = wall ? wall.hoverSlot : picked >= 0 ? picked : near
+    const probe = active < 0 ? rotorHover : pointedSlot >= 0 ? pointedSlot : slotAt(active, rows.length)
     const candidate = pinned && selected >= 0 && slot === picked && print === 1 && hover !== selected ? near : -1
-    const tracking = slot < 0 && selected < 0 && !reduce ? probe : -1
+    const tracking = !wall && slot < 0 && selected < 0 && !reduce ? probe : -1
     hoverAge = tracking === hoverSlot ? hoverAge + dt : 0
     hoverSlot = tracking
     const lightOnly = reduce && selected >= 0
     const feed = (bend?.offset ?? toCrossing(slot)) * prepare
     const first = Math.max(0, Math.min(count - 7, slot - 3))
     const accent = night ? 0xc9c6c0 : graphite
-    const side = bend?.side ?? (view === 'notes' ? Math.sign(slot % 6 - 2.5) : slot < half ? 1 : -1)
+    const side = bend?.side ?? (view === 'library' ? Math.sign(slot % 6 - 2.5) : slot < half ? 1 : -1)
     const reveal = smooth((intro - .62) / .38)
     const depth = smooth((weights.archive - .5) / .5) * reveal
     archiveFade.value = .38 * depth * (1 - prepare)
@@ -551,15 +520,15 @@ export function createRibbon(camera, label) {
       const i = (start + j) % count
       const u = (i + .5) / count
       const a = tau * u
-      const n = recordAt(i, rows.length, view)
+      const n = rowAt(i)
       const distance = slotDistance(i, probe)
       const halo = distance < 7 ? Math.max(0, 1 - distance / 7) * .28 : 0
-      const highlighted = i === probe || (view !== 'notes' && n >= 0 && n === active)
+      const highlighted = i === probe || ((wall || view !== 'library') && n >= 0 && n === active)
       // Follow the strand and its bridge instead of wrapping the ends of the ledger together.
       const gap = tracking >= 0 && view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(probe / 3))
         + (i % 3 === probe % 3 ? 0 : 1.5) : distance
       const nearby = selected < 0 ? gap : slotDistance(i, candidate)
-      const preview = tracking >= 0 ? (gap < 5 && hoverAge >= gap * .032 ? 1 / (1 + gap * 1.6) : 0)
+      const preview = wall ? 0 : tracking >= 0 ? (gap < 5 && hoverAge >= gap * .032 ? 1 / (1 + gap * 1.6) : 0)
         : active >= 0 && nearby < 4 && i !== slot ? 1 / (1 + nearby * 2) : 0
       const { level, hot, pulse, lift, turn } = signals.advance(i, dt, reduce, highlighted, lightOnly ? 0 : preview)
       const strength = Math.abs(turn)
@@ -613,7 +582,7 @@ export function createRibbon(camera, label) {
         const drift = Math.max(0, Math.cos(t * 14 - ledgerAngle * 3.6))
         color.lerp(paint.setHex(0xf6f5f2), sign > 0 ? .18 * drift : .44 * drift ** 6)
         ink.lerp(paint, strength * .6)
-      } else if (view === 'notes') {
+      } else if (view === 'library') {
         const lane = i % 6 - 2.5, row = (Math.floor(i / 6) - archiveMid) * .2
         const wave = Math.sin(.76 * time - row * 1.28 + lane * .48)
         const ridge = (row + lane * .24 - 1.86 * Math.sin(time * .48)) / 1.22
@@ -621,24 +590,24 @@ export function createRibbon(camera, label) {
         const gap = Math.floor(i / 6) - Math.floor(slot / 6)
         const column = i % 6 - slot % 6
         const adjacent = smooth(1 - Math.hypot(gap / 6, column / 2)) * prepare
-        const height = .34 + .045 * wave + .31 * crest * (1 - prepare) + .15 * pulse + .1 * hot
+        const height = .34 + .045 * wave + .31 * crest * (1 - prepare) + .15 * pulse + (wall ? 0 : .1 * hot)
         fin.position.set(lane * 1.46 + .13 * Math.sign(column) * adjacent,
           height - .39 * prepare + (i === slot ? .96 : -.33) * adjacent, -row - .22 * Math.sign(gap) * adjacent)
           .applyQuaternion(rack)
         fin.position.y += .12 * strength * (1 - prepare)
         fin.quaternion.copy(rack)
-        fin.scale.set(1.05 + .08 * level, .034, .066 + .014 * level)
-        const sheen = (night ? .28 : .82) + .05 * wave + .14 * crest + .06 * level
+        const resource = rows[n]
+        const unread = resource?.unread
+        fin.scale.set(unread ? 1.4 : 1.32, .034, unread ? .08 : .066)
+        const sheen = (night ? .28 : .82) + .05 * wave + .14 * crest
         color.setHex(steel).lerp(paint.setHex(silver), sheen)
-        tintRecord(i, n, level)
+        ink.set(resourceColors[resource?.type] ?? graphite)
+        if (resource) color.lerp(ink, unread ? .92 : .72)
         color.lerp(paint.setHex(0xb6bec3), Math.max(adjacent, pulse * .46, Math.min(1, lift * 2.4)))
-        color.lerp(paint.setHex(0xf6f5f2), Math.max(.48 * strength, .88 * hot))
-        ink.setHex(rows[n] ? mark : graphite)
-        ink.lerp(paint, hot)
+        color.lerp(paint.setHex(0xf6f5f2), Math.max(.48 * strength, .65 * hot))
+        if (wall) lights[i] = .55 * hot
         // Keep the slow wave on the silver edges; a blue sweep compounds through stacked faces.
         crests[i] = Math.max(.1 + .43 * crest + .05 * wave, .58 * lift)
-      } else if (view === 'library') {
-        wallPose(i, wall, reduce ? 0 : time)
       } else {
         const theta = Math.PI / 2 - a - spin
         const wave = Math.sin(3 * a + spin * 2)
@@ -659,7 +628,7 @@ export function createRibbon(camera, label) {
         color.lerp(paint.setHex(signal), Math.max(flash * .91, spoke ? .68 * lock : 0))
         ink.setHex(spoke ? signal : 0x8a9294)
       }
-      if (hot > 0 && view !== 'notes') {
+      if (hot > 0 && view !== 'library') {
         ink.lerp(paint.setHex(0xe6bc88), hot)
         color.lerp(paint.setHex(night ? 0xf4f4ef : steel), glow * (pointed ? .88 : .47))
       }
@@ -676,7 +645,7 @@ export function createRibbon(camera, label) {
       }
       if (!wall && !reduce && (face || close)) {
         // Carry the break and its fragments with the track, before docking the sheet and tabs.
-        const along = view === 'notes' ? Math.floor(i / 6) / (count / 6)
+        const along = view === 'library' ? Math.floor(i / 6) / (count / 6)
           : view === 'expenses' ? Math.floor(i / 3) / links : u
         const wave = face * Math.sin(driftAge * 1.8 + tau * along) + close * Math.sin(time * .72 + tau * along)
         fin.position.y += unit * .035 * wave
@@ -684,10 +653,12 @@ export function createRibbon(camera, label) {
       }
       if (framing) lens.apply(fin)
       if (wall) {
-        // Zoom the metal around the hub, then dock the sheet in screen pixels.
+        // Dock the sheet in screen pixels independently of the rack zoom.
         const { cell, scale, open } = wall
-        positionOrbit(fin, wall)
-        if (i === orbitSlot) {
+        fin.position.multiplyScalar(wall.fit)
+        fin.scale.multiplyScalar(wall.fit)
+        fin.position.y += wall.center
+        if (i === wallSlot) {
           cell.anchor ??= new T.Vector3()
           cell.anchor.copy(fin.position)
           scatterDebris(open, unit, 0, side, open, 0, reduce, dt, wall)
@@ -697,7 +668,7 @@ export function createRibbon(camera, label) {
         }
       }
       if (bend) fin.position.y += bend.dy * prepare * (1 - face)
-      if (!fold.done) transit(i, i === orbitSlot)
+      if (!fold.done) transit(i, i === wallSlot)
       if (intro < 1) {
         const deploy = smooth((intro - (i % 12) * .021) / .76)
         const theta = Math.PI / 2 - a + .32 * (1 - deploy)
@@ -714,7 +685,7 @@ export function createRibbon(camera, label) {
       if (lift) {
         const amount = view === 'focus' ? .48 * lift : lift
         fin.position.z += .74 * amount
-        fin.position.y += (view === 'notes' ? .42 : .21) * amount
+        fin.position.y += (view === 'library' ? .42 : .21) * amount
         fin.rotateX(.26 * amount)
       }
       if (selected >= 0) lights[i] = Math.max(lights[i], lightOnly ? preview : lift)
@@ -737,7 +708,7 @@ export function createRibbon(camera, label) {
         const bank = rise * (1 - face)
         const unfold = smooth((flight - .07) / .31)
         const depart = view === 'tasks' ? rise : smooth((flight + .08) / .55)
-        const reach = view === 'notes' ? .74 : view === 'expenses' ? 1.85 : 1.38
+        const reach = view === 'library' ? .74 : view === 'expenses' ? 1.85 : 1.38
         if (bend) {
           fin.position.x -= side * .65 * rise
           fin.position.y += .28 * rise
@@ -802,7 +773,7 @@ export function createRibbon(camera, label) {
       fin.position.x += shift * pixel
       fin.updateMatrix()
       const m = fin.matrix.elements
-      if (flying || (framing && !prepare && lens.scale === 1)) {
+      if (flying || (view !== 'library' && framing && !prepare && lens.scale === 1)) {
         // Only the reading sheet and tabs must stay in frame during a close-up.
         const room = (d, limit) => limit - pixel * 2 - (Math.abs(m[d]) + Math.abs(m[d + 4]) + Math.abs(m[d + 8])) / 2
         m[12] = T.MathUtils.clamp(m[12], -room(0, camera.right), room(0, camera.right))
@@ -816,7 +787,7 @@ export function createRibbon(camera, label) {
       }
       fin.matrix.toArray(poses, i * 16)
       color.toArray(tints, i * 3)
-      if (splitFin(i, cutSlot, first, cutProgress, pull, unit, reduce)) {
+      if (splitFin(i, cutSlot, first, cutProgress, pull, unit, reduce, wall)) {
         // The intact inlays must not bridge the gaps between pieces.
         edge.makeScale(0, 0, 0)
         contacts.setMatrixAt(i, edge)
@@ -872,7 +843,8 @@ export function createRibbon(camera, label) {
       polyShapes.setXY(i, poly.x, poly.y)
       if (files.visible) {
         const unfold = smooth((weights.archive - .5 - .27 * rowDistance(id)) / .23)
-        const retract = slot >= 0 && id >= first && id < first + 7 ? smooth(progress / .25) : 0
+        const retract = wall ? (id === wallSlot ? smooth(wall.open / .25) : 0)
+          : slot >= 0 && id >= first && id < first + 7 ? smooth(progress / .25) : 0
         const extent = unfold * reveal * (1 - retract)
         if (id < 0 || !extent) {
           edge.makeScale(0, 0, 0)
@@ -887,13 +859,13 @@ export function createRibbon(camera, label) {
         const highlight = Math.max(light, depth * crests[id] * (1 - prepare))
         ticks.setColorAt(i, paint.setHex(0xd9dcda).lerp(flatWhite, highlight * 1.7))
         const m = edge.elements
-        const height = extent * lens.scale
+        const height = extent * (wall ? wall.fit * mix(lens.scale, 1, wall.offset ? wall.open : 0) : lens.scale)
         edge.scale(target.scale.set(.995, height / Math.hypot(m[4], m[5], m[6]), .96))
         edge.setPosition(m[12] - m[4] / 2, m[13] - m[5] / 2, m[14] - m[6] / 2)
         files.setMatrixAt(i, edge)
         files.setColorAt(i, color)
-        const row = recordAt(id, rows.length, 'notes')
-        insert.setColorAt(i, rows[row] ? paint.setHex(recordColor(rows[row], row)) : color)
+        const resource = rows[rowAt(id)]
+        insert.setColorAt(i, resource ? paint.set(resourceColors[resource.type] ?? graphite) : color)
       }
     }
     polyShapes.needsUpdate = shapes.needsUpdate = slopes.needsUpdate = reflection.needsUpdate = true
@@ -903,9 +875,7 @@ export function createRibbon(camera, label) {
       mesh.boundingSphere = null
     }
     if (wall) {
-      const card = orbitSlot < 0 ? 'closed' : wall.open === 1 && wall.selected >= 0 ? 'open' : 'moving'
-      const probe = wall.hover < 0 ? -1 : wall.bands.rows[wall.hoverSlot] === wall.hover ? wall.hoverSlot
-        : Math.floor((wall.bands.rows.indexOf(wall.hover) + wall.bands.rows.lastIndexOf(wall.hover)) / 2)
+      const card = wallSlot < 0 ? 'closed' : wall.open === 1 && wall.selected >= 0 ? 'open' : 'moving'
       return { phase, moving: !reduce, settled: fold.done, card, probe }
     }
     const card = slot < 0 ? 'closed' : slot === picked && print === 1 ? 'open' : 'moving'
@@ -918,6 +888,7 @@ export function createRibbon(camera, label) {
     get switching() { return signals.switching },
     setRows(next, nextView, filter, transition, activity) {
       view = nextView
+      wallSelection = -1
       usage = activity?.usage ?? 0
       signals.sync(next, view, filter, recordAt, transition, activity)
       rows = next
@@ -988,12 +959,13 @@ export function createRibbon(camera, label) {
     hit(x, y, usePreview = false) {
       // The preview lifts the fin away from the cursor, exposing its neighbor.
       if (usePreview && near >= 0 && hover >= 0 && hover !== selected) return { slot: near, row: hover }
+      if (view === 'library' && !rows.length) return null
       cursor.setFromCamera(pointer.set(x, y), camera)
       const pick = mesh => cursor.intersectObject(mesh, false).find(hit => order[hit.instanceId].slot >= 0)
       const hit = pick(plates) ?? (files.visible && pick(files))
       if (hit) {
         const direct = order[hit.instanceId].slot
-        return { slot: direct, row: recordAt(direct, rows.length, view) }
+        return { slot: direct, row: rowAt(direct) }
       }
       if (view === 'library') return null
       // Rhine accepts a small screen-space margin around a plate, which makes

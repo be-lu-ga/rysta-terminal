@@ -1,4 +1,5 @@
 export const key = 'pirten.local.v1'
+export const noteLimit = 20000
 export const categories = ['餐饮', '交通', '学习', '购物', '娱乐', '其他']
 export const categoryColors = [0xb68a67, 0x536573, 0x718e80, 0x996a5a, 0x918e85, 0xa9aca9]
 export const pad = n => String(n).padStart(2, '0')
@@ -309,7 +310,7 @@ export function validate(data) {
       !duration(r.minutes) || !timestamp(r.until) || !validSource(r.source) ||
       (r.taskId !== undefined && !recordId(r.taskId)))) invalid()
   const ids = new Set(), urls = new Set()
-  for (const [list, max] of [['tasks', 100], ['notes', 4000], ['expenses', 100], ['resources', 120]]) {
+  for (const [list, max] of [['tasks', 100], ['notes', noteLimit], ['expenses', 100], ['resources', 120]]) {
     if (list === 'resources' && data.resources === undefined) continue
     if (!Array.isArray(data[list])) invalid()
     for (const r of data[list]) {
@@ -449,7 +450,7 @@ export function classifyCapture(input, date = day()) {
   const text = input.trim().replace(/[?？。]$/, '')
   if (!text) return null
   const note = text.replace(/^(?:项目随笔|随笔|随记|笔记|记下|记录灵感)\s*[:：]?\s*/, '').trim()
-  if (!note || note.length > 4000) return null
+  if (!note || note.length > noteLimit) return null
   if (note === text) {
     const task = parseTask(text, date)
     const bill = task.requested || (task.due && task.cue) ? null : parseExpense(text, date)

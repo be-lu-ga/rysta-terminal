@@ -120,6 +120,10 @@ export function inspectFile(dialog, row, index, { dark, reduce }) {
     canvas.setPointerCapture(e.pointerId)
     fingers.set(e.pointerId, e)
   }
+  // A native fling after a drag can consume the next tap on the tools. Claim the gesture.
+  canvas.addEventListener('touchmove', e => {
+    if (fingers.size && e.cancelable) e.preventDefault()
+  }, { passive: false })
   canvas.onlostpointercapture = e => fingers.delete(e.pointerId)
   canvas.onpointermove = e => {
     const old = fingers.get(e.pointerId)

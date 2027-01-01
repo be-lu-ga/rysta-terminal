@@ -78,7 +78,7 @@ export function createSignals(count) {
     if (period) {
       form = view
       duration = period.unit === 'month' ? .82 : period.unit === 'week' ? .72 : .6
-      stagger = { tasks: .64, focus: .46, expenses: .63, notes: .52 }[view]
+      stagger = { tasks: .64, focus: .46, expenses: .63, library: .52 }[view]
       direction = period.direction
     }
     for (let i = 0; i < count; i++) {
@@ -89,7 +89,7 @@ export function createSignals(count) {
       if (view === 'focus') value = limit(blades * hours[hourAt(i)] / peak - i % blades, 0, 1)
       else if (view === 'expenses') value = Math.sqrt(row?.weight ?? 0)
       else if (view === 'tasks') value = row?.done ? 1 : row?.date < date ? -1 : 0
-      else if (row?.kind === 'notes') value = Math.log2(1 + (row.text?.length || 0)) / 12
+      else if (view === 'library') value = Number(!!row?.unread)
       const key = row ? `${row.kind}:${row.id}:${row.date}:${row.accent}:${row.detail}:${row.text}` : ''
       if (period) {
         const order = periodOrder(view, i, count)
@@ -100,7 +100,7 @@ export function createSignals(count) {
       if (slot.key === null) slot.level.snap(value)
       else if (period) slot.wave = 1
       else if (changed || slot.key !== key || slot.level.target !== value) {
-        const progress = view === 'notes' ? (Math.floor(i / 6) + i % 6) / (count / 6 - 1 + 5)
+        const progress = view === 'library' ? (Math.floor(i / 6) + i % 6) / (count / 6 - 1 + 5)
           : view === 'expenses' ? Math.floor(i / 3) / (count / 3 - 1)
           : ((i + .5) * rows.length / count) % 1
         slot.wave = -.42 * progress
@@ -115,7 +115,7 @@ export function createSignals(count) {
       slot.age = reduce ? 1 : Math.min(1, slot.age + dt / duration)
       const t = (slot.age - slot.delay) / (1 - stagger)
       // A reflection or a lift travels the other way without inverting the surface.
-      const glide = form === 'expenses' || form === 'notes'
+      const glide = form === 'expenses' || form === 'library'
       const target = (glide ? 1 : direction) * smooth(1 - Math.abs(2 * t - 1))
       const blend = smooth(slot.age / .18)
       slot.turn = slot.age === 1 ? 0 : mix(slot.from, target, blend)

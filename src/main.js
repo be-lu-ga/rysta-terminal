@@ -1,6 +1,6 @@
 import '@fontsource-variable/space-grotesk'
-import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, applyRecap, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink, resourceLink, resourceTags } from './data.js'
-import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, panelShell, renderTimer, editForm, recapForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
+import { day, id, fresh, validate, pad, cents, newTimer, finishTimer, applyRecap, timeLeft, interpret, cardRows, inPeriod, periodRange, periodRows, shiftPeriod, ledgerSummary, knowledgeLink, resourceLink, resourceTags, noteLimit } from './data.js'
+import { $, esc, icon, hydrate, heading, dashboard, reviewDialog, entries, blogIndex, blogArticle, panelShell, renderTimer, editForm, recapForm, smartCaptureForm, settingsForm, modelForm, noteRow, cassette, conflictMessage, periodControls, periodTitle, animatePeriod, sourceLink, sourceTitle, authForm, cloudForm, compareSnapshots } from './ui.js'
 import { ask, localModels, searchNotes } from './models.js'
 import { demoData } from './demo.js'
 import { mountGrowth } from './growth-view.js'
@@ -26,7 +26,7 @@ const periods = {
 const card = $('#cassette')
 const specimen = $('#specimen')
 const leaders = $('#leaders')
-let rows = [], selected = -1, linked = null, revealHandle, previewHandle, swipe, pendingRead
+let rows = [], selected = -1, linked = null, revealHandle, swipe, pendingRead, postId = '', notesReturn = null
 let date = day(), current = '', scene, toastHandle, confirmAction, audio, taskProgress = 0
 let raw, data, modelRequest, modelQuery = '', locked = false, sceneError = false, sceneReady
 let storageBackend = 'indexeddb', revision = 0, writeQueue = Promise.resolve(), ready = false
@@ -265,8 +265,50 @@ function restorePosition(position) {
   if (port) port.scrollTop = position.left
   if (compact.matches) window.scrollTo(0, position.page)
 }
+function postNeighbors(row) {
+  const all = [...data.notes].sort((a, b) => b.date.localeCompare(a.date))
+  const index = all.findIndex(item => item.id === row.id)
+  return {
+    previous: all[index + 1],
+    next: all[index - 1],
+    related: all.filter(item => item.id !== row.id && item.source && item.source === row.source).slice(0, 3)
+  }
+}
+function renderPost(row) {
+  const scroll = scrollY
+  const focused = document.activeElement.matches('.post-title')
+  const { previous, next, related } = postNeighbors(row)
+  panel.innerHTML = blogArticle(row, previous, next, related)
+  hydrate(panel)
+  if (focused) focusQuietly($('.post-title'))
+  window.scrollTo(0, scroll)
+}
+function openPost(id) {
+  if (!postId) notesReturn = { id, page: scrollY, period: periods.notes, search: filters.search, slot: localSlot }
+  history.pushState({ notesReturn }, '', `#notes/${encodeURIComponent(id)}`)
+  route()
+}
+function turnPost(step) {
+  panel.querySelector(`.post-nav button:${step > 0 ? 'last' : 'first'}-child`)?.click()
+}
+function showList() {
+  panel.classList.remove('article')
+  panel.innerHTML = panelShell(current, filters)
+  hydrate(panel)
+  paintList()
+}
 function paintEntries(transition) {
   if (!current) return
+  if (!postId) return paintList(transition)
+  const row = data.notes.find(item => item.id === postId)
+  if (row) return renderPost(row)
+  history.replaceState(null, '', '#notes')
+  pageUrl = location.href
+  postId = ''
+  showList()
+  restoreNotes()
+}
+function paintList(transition) {
   const active = document.activeElement
   const slip = active.closest('.slip')
   const position = listPosition()
@@ -276,13 +318,14 @@ function paintEntries(transition) {
   periodControls(panel, current, range, date)
   rows = cardRows(data, current, filters, range, date)
   const ledger = current === 'expenses' ? ledgerSummary(data, range) : null
-  const filter = { tasks: filters.task, expenses: filters.category, notes: `${filters.source}:${filters.search}` }
-  scene?.setRows(rows, `${range.unit}:${range.start || ''}:${filter[current] || ''}`, transition,
+  const filter = { tasks: filters.task, expenses: filters.category }
+  if (current !== 'notes') scene?.setRows(rows, `${range.unit}:${range.start || ''}:${filter[current] || ''}`, transition,
     { date, usage: ledger?.usage, sessions: current === 'focus' ? periodRows(data.sessions, range) : [] })
   const list = $('.entries')
   list.innerHTML = entries(data, date, current, filters, rows, focusState().phase, range, ledger)
   const slips = [...list.querySelectorAll('.slip')]
-  if (scene && slips.length > 1) {
+  if (current === 'notes') blogIndex(data, filters.source, rows, range)
+  else if (scene && slips.length > 1) {
     const port = document.createElement('div')
     port.className = 'port'
     port.append(...slips.slice(Math.ceil(slips.length / 2)))
@@ -320,7 +363,7 @@ function printCard(index, preview) {
 }
 function showCard(index, slot, { preview = false, repaint = false, returning = false } = {}) {
   leaders.replaceChildren()
-  scene?.select(index, slot, preview)
+  if (current !== 'notes') scene?.select(index, slot, preview)
   card.classList.toggle('returning', returning)
   card.hidden = index < 0 && !returning
   if (index < 0) {
@@ -329,7 +372,7 @@ function showCard(index, slot, { preview = false, repaint = false, returning = f
     if (!returning) card.replaceChildren()
     return
   }
-  if (!preview && !repaint && !compact.matches && document.activeElement.closest('.slip')) focusQuietly($('#world'))
+  if (!preview && !repaint && !compact.matches && current !== 'notes' && document.activeElement.closest('.slip')) focusQuietly($('#world'))
   const focused = document.activeElement
   const wasReading = card.contains(focused)
   const scroll = repaint ? card.querySelector('.paper-text')?.scrollTop : 0
@@ -341,6 +384,7 @@ function showCard(index, slot, { preview = false, repaint = false, returning = f
   if (!preview && (!repaint || wasReading)) {
     const act = wasReading && focused.dataset.act
     pendingRead = { state: 'open', source: document.activeElement, act: act || pendingRead?.act, defer }
+    if (current === 'notes') readyToRead('open')
   }
 }
 function revealRow(row) {
@@ -381,7 +425,7 @@ function selectCard(index, slot, options = {}) {
   panel.querySelector('.slip.active')?.classList.remove('active')
   const active = selected >= 0 && panel.querySelector(`[data-row="${selected}"]`)
   if (active) active.classList.add('active')
-  const reveal = selected >= 0 && !options.repaint && !railsHidden()
+  const reveal = selected >= 0 && !options.repaint && current !== 'notes' && !railsHidden()
   // Only a model pick needs to find its row. Scrolling a visible card header also moves the period bar.
   if (reveal && slot !== undefined && !compact.matches && !$('#world').classList.contains('reading')) revealRow(active)
   showCard(selected, slot, options)
@@ -389,7 +433,7 @@ function selectCard(index, slot, options = {}) {
 }
 function ejectCard() {
   const source = railsHidden() ? $('#world') : panel.querySelector('.slip.active > [data-act=extract]')
-  selectCard(-1, undefined, { returning: !card.inert && !data.settings.reduce })
+  selectCard(-1, undefined, { returning: current !== 'notes' && !card.inert && !data.settings.reduce })
   if (source && !compact.matches && $('#world').classList.contains('reading')) {
     focusQuietly($('#world'))
     pendingRead = { state: 'closed', source: $('#world'), trigger: source }
@@ -410,7 +454,8 @@ function pick(plate) {
 function cancelSwipe() {
   if (!swipe) return
   swipe = null
-  scene.pull(null)
+  if (current === 'notes') card.style.removeProperty('translate')
+  else scene.pull(null)
 }
 card.addEventListener('pointerdown', e => {
   if (!e.isPrimary || e.button !== 0 || selected < 0 || rows.length < 2 || e.target.closest('button,a')) return
@@ -426,7 +471,9 @@ card.addEventListener('pointermove', e => {
     if (Math.abs(e.clientY - swipe.y) > Math.abs(dx)) return cancelSwipe()
     swipe.horizontal = true
   }
-  scene.pull(Math.tanh(2.6 * dx / swipe.width))
+  const pull = Math.tanh(2.6 * dx / swipe.width)
+  if (current !== 'notes') scene.pull(pull)
+  else if (!data.settings.reduce) card.style.translate = `${pull * 10}% 0`
 })
 // A native fling after a horizontal drag can consume the next tap on the card.
 card.addEventListener('touchmove', e => {
@@ -443,6 +490,17 @@ for (const type of ['pointercancel', 'lostpointercapture']) {
   card.addEventListener(type, e => { if (swipe?.id === e.pointerId) cancelSwipe() })
 }
 window.addEventListener('blur', cancelSwipe)
+let postTouch
+panel.addEventListener('touchstart', e => {
+  postTouch = postId && e.touches.length === 1 && !e.target.closest('.post-toc, button, a') && e.touches[0]
+}, { passive: true })
+panel.addEventListener('touchend', e => {
+  if (!postTouch || !postId) return
+  const dx = e.changedTouches[0].clientX - postTouch.clientX
+  const dy = e.changedTouches[0].clientY - postTouch.clientY
+  postTouch = null
+  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 1.5)) turnPost(-Math.sign(dx))
+}, { passive: true })
 function linkRow(row, fromModel = false) {
   // Crossing the returning sheet must not dismiss it as a hover preview.
   if (card.classList.contains('returning')) return
@@ -450,7 +508,6 @@ function linkRow(row, fromModel = false) {
   const next = (selected < 0 || reading) && rows[row] ? panel.querySelector(`[data-row="${row}"]`) : null
   if (linked === next) return
   clearTimeout(revealHandle)
-  clearTimeout(previewHandle)
   if (!card.hidden && card.inert && selected < 0) showCard(-1)
   linked?.classList.remove('linked')
   linked = next
@@ -466,19 +523,15 @@ function linkRow(row, fromModel = false) {
   preview.textContent = `${reading ? `${pad(row + 1)} · ` : ''}${detail} / ${text.split('\n', 1)[0]}`
   if (reading) return
   // Only a sustained hover should move the desktop list. Never pan a touch page.
-  if (fromModel && !compact.matches && !railsHidden()) {
+  if (fromModel && current !== 'notes' && !compact.matches && !railsHidden()) {
     revealHandle = setTimeout(() => {
       if (!compact.matches) next.scrollIntoView({ block: 'nearest' })
     }, 160)
-  } else if (!fromModel && current === 'notes' && scene && !compact.matches && !data.settings.reduce) {
-    previewHandle = setTimeout(() => {
-      if (!compact.matches && !editor.open) showCard(row, undefined, { preview: true })
-    }, 150)
   }
   scene?.refreshRows()
 }
 function projectRows(anchor) {
-  if (!anchor || !card.hidden || compact.matches || !panel.open || railsHidden()) {
+  if (current === 'notes' || !anchor || !card.hidden || compact.matches || !panel.open || railsHidden()) {
     if (leaders.childElementCount) leaders.replaceChildren()
     return
   }
@@ -529,7 +582,7 @@ function tools() {
 }
 let suspendedScene
 function fallback() {
-  selectCard(-1)
+  if (current !== 'notes') selectCard(-1)
   sceneError = true
   document.body.dataset.scene = 'offline'
   $('#fallback').hidden = false
@@ -548,18 +601,21 @@ $('#world').addEventListener('webglcontextrestored', () => {
   sceneError = false
   $('#fallback').hidden = true
   document.body.dataset.scene = 'ready'
-  scene.setView(current || (library ? 'library' : 'home'), null, library?.wall)
+  scene.setView(modelView(), null, library?.wall)
   render()
 })
+function modelView() {
+  return library ? 'library' : current && current !== 'notes' ? current : 'home'
+}
 function ensureScene() {
-  if (scene || sceneError || (!current && !library)) return Promise.resolve(scene)
+  if (scene || sceneError || modelView() === 'home') return Promise.resolve(scene)
   if (sceneReady) return sceneReady
   document.body.dataset.scene = 'loading'
   sceneReady = import('./scene.js').then(({ createScene }) => {
-    if (!current && !library) return null
+    if (modelView() === 'home') return null
     scene = createScene($('#world'), pick, row => linkRow(row, true), projectRows, readyToRead)
     document.body.dataset.scene = 'ready'
-    scene.setView(current || 'library', null, library?.wall)
+    scene.setView(modelView(), null, library?.wall)
     scene.sync(data.settings, taskProgress, focusState())
     paintEntries()
     return scene
@@ -606,15 +662,16 @@ function syncThemeColor() {
 }
 function setView(origin) {
   wakeFocus()
-  if (current || library) ensureScene()
+  ensureScene()
   const docked = !!current
   const view = library ? 'library' : growth ? 'growth' : current || 'home'
   const title = {
-    home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '档案阵列',
-    library: '收藏星环'
+    home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '个人博客',
+    library: '收藏阵列'
   }[view] || '观测站'
   document.body.classList.toggle('deck', docked)
-  panel.classList.toggle('docked', docked)
+  panel.classList.toggle('docked', docked && current !== 'notes')
+  panel.classList.toggle('blog', current === 'notes')
   document.body.dataset.view = view
   if (view === 'home') daily.update(date)
   if (current) $('#timer').replaceChildren()
@@ -622,10 +679,17 @@ function setView(origin) {
   $('.stage').setAttribute('aria-label', current ? title : '工作台')
   $('#world').setAttribute('aria-label', `${title}三维模型`)
   const code = {
-    tasks: '01 / MOBIUS', focus: '02 / TURBINE', expenses: '03 / HELIX', notes: '04 / ARCHIVE'
+    tasks: '01 / MOBIUS', focus: '02 / TURBINE', expenses: '03 / HELIX', notes: '随记'
   }[view]
   $('#figure-name').textContent = current ? `${code} · ${title}` : ''
-  scene?.setView(current || (library ? 'library' : 'home'), origin, library?.wall)
+  scene?.setView(modelView(), origin, library?.wall)
+}
+function restoreNotes() {
+  if (!notesReturn) return
+  const { id, page } = notesReturn
+  notesReturn = null
+  focusQuietly(panel.querySelector(`.post[data-id="${id}"] > [data-act=extract]`))
+  window.scrollTo(0, page)
 }
 function route() {
   if (!ready || draft?.form.inert) return
@@ -639,18 +703,39 @@ function route() {
     periods.home = { unit: 'overview' }
     filters.list = 'today'
   }
-  pageUrl = location.href
   const hash = location.hash.slice(1)
-  const next = ['tasks', 'notes', 'focus', 'expenses'].includes(hash) ? hash : ''
+  const noteRoute = /^notes(?:\/(.*))?$/.exec(hash)
+  let requestedPost = ''
+  if (noteRoute?.[1] !== undefined) {
+    try { requestedPost = decodeURIComponent(noteRoute[1]) } catch {}
+    if (!data.notes.some(row => row.id === requestedPost)) {
+      history.replaceState(null, '', '#notes')
+      requestedPost = ''
+    }
+  }
+  pageUrl = location.href
+  const next = ['tasks', 'focus', 'expenses'].includes(hash) ? hash : noteRoute ? 'notes' : ''
   const archive = hash === 'growth' || hash === 'github'
   const collection = hash === 'library'
-  const entering = current !== next || archive !== !!growth || collection !== !!library
+  const returningFromPost = next === 'notes' && !!postId && !requestedPost
+  if (requestedPost) {
+    notesReturn = history.state?.notesReturn
+    if (notesReturn?.slot !== localSlot) notesReturn = null
+    if (notesReturn) {
+      periods.notes = notesReturn.period
+      filters.search = notesReturn.search
+    }
+  } else if (!returningFromPost) notesReturn = null
+  const entering = current !== next || postId !== requestedPost || archive !== !!growth || collection !== !!library
   if (entering && current === 'tasks') taskPosition = listPosition()
-  if (entering && (collection || library)) window.scrollTo(0, 0)
-  const origin = entering && !data.settings.reduce && (collection || next)
+  if (entering && (collection || library || next === 'notes' || current === 'notes')) {
+    window.scrollTo(0, 0)
+  }
+  const origin = entering && !data.settings.reduce && next !== 'notes' && (collection || next)
     ? scene?.indexOrigin(collection) : null
   if (entering) {
     selectCard(-1)
+    if (next === 'notes') card.removeAttribute('style')
     rows = []
     if (panel.open) panel.close()
     if (next === 'notes' && filters.source !== 'notes') {
@@ -659,6 +744,7 @@ function route() {
     }
   }
   current = next
+  postId = next === 'notes' ? requestedPost : ''
   if (collection) {
     library ??= mountLibrary($('#library-view'), () => scene?.request())
   } else if (library) {
@@ -699,16 +785,17 @@ function route() {
   if (editor.open) closeEditor()
   if (current) {
     if (panel.contains(toast)) document.body.append(toast)
-    panel.innerHTML = panelShell(current, filters)
-    hydrate(panel)
-    paintEntries()
+    if (postId) {
+      panel.classList.add('article')
+      paintEntries()
+    } else showList()
     if (!panel.open) {
-      if (panel.classList.contains('docked')) {
-        panel.show()
-        if (current === 'focus' && data.timer.until) focusQuietly($('.rotor-time button'))
-        if (compact.matches) window.scrollTo(0, 0)
-      } else panel.showModal()
+      panel.show()
+      if (current === 'focus' && data.timer.until) focusQuietly($('.rotor-time button'))
+      if (compact.matches) window.scrollTo(0, 0)
     }
+    if (postId) focusQuietly($('.post-title'))
+    if (returningFromPost) restoreNotes()
     if (entering && current === 'tasks') {
       if (taskPosition) restorePosition(taskPosition)
       const slip = taskTarget && panel.querySelector(`.slip[data-id="${taskTarget}"]`)
@@ -718,7 +805,9 @@ function route() {
       }
       taskTarget = null
     }
-    if (entering && scene && !data.settings.reduce) {
+    if (entering && current === 'notes' && !postId && !returningFromPost && !data.settings.reduce) {
+      panel.querySelector('.entries').classList.add('arriving')
+    } else if (entering && scene && !data.settings.reduce) {
       const top = panel.getBoundingClientRect().top
       let order = 0
       for (const slip of panel.querySelectorAll('.slip')) {
@@ -1188,7 +1277,7 @@ async function saveForm(form) {
       return alertUser(`已保存为${label}`)
     }
     if (kind === 'expenses' && current === 'expenses') return savedExpense(row)
-    if (['notes', 'tasks'].includes(current) && !rows.some(r => r.id === row.id)) {
+    if (!postId && ['notes', 'tasks'].includes(current) && !rows.some(r => r.id === row.id)) {
       const view = current
       return alertUser('已保存，当前筛选下不可见', '清除并定位', () => {
         if (current !== view) return
@@ -1225,6 +1314,7 @@ function savedExpense(row) {
   button?.focus()
   alertUser(`已保存至 ${range.unit === 'month' ? row.date.slice(0, 7) : row.date} 账本`)
 }
+$('#query').maxLength = noteLimit
 const prompts = ['今日简报', '接下来先做什么', '本月支出', '专注 25 分钟']
 function setModelMode(pick = false) {
   const { model, mode } = $('#editor form').elements
@@ -1575,7 +1665,7 @@ function setCaptureKind(button) {
   const kind = button.dataset.kind
   const expense = kind === 'expenses'
   form.elements.kind.value = kind
-  form.elements.text.maxLength = expense ? 100 : 4000
+  form.elements.text.maxLength = 100
   form.querySelector('[data-capture-label]').textContent = expense ? '支出项目' : '任务名称'
   form.querySelector('.capture-expense-fields').hidden = !expense
   form.querySelector('.capture-task-fields').hidden = expense
@@ -1642,6 +1732,11 @@ const actions = {
     location.hash = 'tasks'
   },
   period: b => setPeriod(b.dataset.period, rangeFor().anchor),
+  'archive-month': b => {
+    setPeriod('month', `${b.dataset.month}-01`)
+    focusQuietly($('.blog-months [aria-current=true]'))
+    window.scrollTo(0, 0)
+  },
   earlier: () => turnPeriod(-1),
   later: () => turnPeriod(1),
   present: () => setPeriod(rangeFor().unit),
@@ -1659,6 +1754,9 @@ const actions = {
     paintEntries()
     panel.querySelector('.period-modes [aria-pressed=true]').focus()
   },
+  'open-note': b => openPost(b.dataset.id),
+  'back-notes': () => { location.hash = 'notes' },
+  'jump-post': b => document.getElementById(b.dataset.target)?.scrollIntoView({ behavior: data.settings.reduce ? 'auto' : 'smooth', block: 'start' }),
   filter: b => {
     filters.task = Number(b.dataset.index)
     for (const tab of panel.querySelectorAll('[data-act=filter]')) tab.setAttribute('aria-pressed', tab === b)
@@ -1666,7 +1764,8 @@ const actions = {
   },
   extract: b => {
     const index = Number(b.dataset.index)
-    if (scene) selectCard(index)
+    if (rows[index].kind === 'notes') openPost(rows[index].id)
+    else if (current === 'notes' || scene) selectCard(index)
     else popup(`${heading('Timer', '专注记录')}<p class="answer">${esc(rows[index].text)}\n${esc(rows[index].detail)}</p>${sourceLink(rows[index].source)}`)
   },
   eject: ejectCard,
@@ -1783,7 +1882,7 @@ for (const type of ['pointermove', 'focusin', 'pointerout', 'focusout']) {
     if (leaving && (!slip || slip.contains(e.relatedTarget))) return
     const row = slip && !leaving ? Number(slip.dataset.row) : -1
     linkRow(row)
-    scene?.hover(row)
+    if (current !== 'notes') scene?.hover(row)
   })
 }
 document.addEventListener('submit', e => {
@@ -1889,25 +1988,32 @@ document.addEventListener('keydown', e => {
     e.preventDefault()
     return
   }
-  const model = panel.open && panel.classList.contains('docked')
+  const model = panel.open && current
   if (!editor.open && (model || (library && !typing)) && !e.isComposing) {
     if (e.key === 'Escape') {
       e.preventDefault()
       if (library?.dismiss()) return
+      if (postId) {
+        location.hash = 'notes'
+        return
+      }
       if (selected >= 0) ejectCard()
       else if ($('[data-act=loupe]').getAttribute('aria-pressed') === 'true') actions.loupe()
       else if (scene?.zoomed()) actions.fit()
       else if (library) location.hash = 'home'
       else closeDialog(panel)
     } else if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      if (selected >= 0) {
+      if (postId) {
+        if (e.key === 'ArrowLeft') turnPost(-1)
+        if (e.key === 'ArrowRight') turnPost(1)
+      } else if (selected >= 0) {
         if (e.key === 'ArrowLeft') actions['back-card']()
         if (e.key === 'ArrowRight') actions['next-card']()
       } else if (e.target.matches('.slip > [data-act=extract]') && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
         e.preventDefault()
         const index = Number(e.target.dataset.index) + (e.key === 'ArrowDown' ? 1 : -1)
         panel.querySelector(`.slip[data-row="${index}"] > [data-act=extract]`)?.focus()
-      } else if (scene) {
+      } else if (scene && current !== 'notes') {
         const action = { '+': 'zoom-in', '=': 'zoom-in', '-': 'zoom-out', '0': 'fit', b: 'blueprint' }[e.key.toLowerCase()]
         if (action && (!e.repeat || action !== 'blueprint')) actions[action]()
       }

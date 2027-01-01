@@ -438,7 +438,7 @@ test('category selection keeps monthly scale, date order and exact cents across 
   assert.deepEqual(bills('2027-02'), [])
 })
 
-for (const view of ['expenses', 'notes']) {
+for (const view of ['expenses', 'library']) {
   test(`${view} period changes keep the structure intact during motion and reversal`, () => {
     const moving = createRibbon(new OrthographicCamera(), {})
     const steady = createRibbon(new OrthographicCamera(), {})
@@ -469,7 +469,7 @@ for (const view of ['expenses', 'notes']) {
         }
       }
     }
-    if (view === 'notes') assert.ok(peak > .1, 'missing archive lift')
+    if (view === 'library') assert.ok(peak > .1, 'missing archive lift')
     assert.deepEqual(moving.poses, steady.poses)
   })
 }
@@ -477,7 +477,7 @@ for (const view of ['expenses', 'notes']) {
 test('archive has receding diagonal lanes and each visible spine picks its own record', () => {
   const camera = new OrthographicCamera()
   const r = createRibbon(camera, {})
-  r.setRows(Array.from({ length: fins }, (_, id) => ({ id, kind: 'notes', text: '记录' })), 'notes', '')
+  r.setRows(Array.from({ length: fins }, (_, id) => ({ id, kind: 'library', text: '记录' })), 'library', '')
   const weights = r.advance('archive', 0, true)
   const half = frameRibbon(777 / 560, weights).span / 2
   Object.assign(camera, { left: -half, right: half, top: half * 560 / 777, bottom: -half * 560 / 777 })
@@ -498,7 +498,7 @@ test('archive has receding diagonal lanes and each visible spine picks its own r
 
 test('archive leaves daylight between consecutive sheets even with records', () => {
   const r = createRibbon(new OrthographicCamera(), {})
-  r.setRows([{ kind: 'notes', id: 'a', text: '长'.repeat(4000) }], 'notes', '')
+  r.setRows([{ kind: 'library', id: 'a', text: '长'.repeat(4000) }], 'library', '')
   const weights = r.advance('archive', 0, true)
   for (let t = 0; t < 12; t += .5) {
     r.update({ time: t, dt: .5, reduce: false, width: 770, height: 700, night: false, focus: {}, intro: 1, weights })
@@ -511,6 +511,16 @@ test('archive leaves daylight between consecutive sheets even with records', () 
       assert.ok(face < spacing * .88, `archive fills ${Math.round(100 * face / spacing)}% of row pitch`)
     }
   }
+})
+
+test('long notes remain valid and captureable', () => {
+  const text = `随记：${'长'.repeat(5000)}`
+  assert.equal(classifyCapture(text, '2026-12-31').kind, 'notes')
+  const data = fresh('2026-12-31')
+  data.notes = [{ id: 'long-note', date: '2026-12-31', text: '长'.repeat(20000) }]
+  assert.equal(validate(data).notes[0].text.length, 20000)
+  data.notes[0].text += '超出'
+  assert.throws(() => validate(data))
 })
 
 test('period travel is continuous across ring crossings and rotor sectors', () => {
@@ -530,7 +540,7 @@ for (const [view, near, far] of [
   ['tasks', [0, halfFins], [quarterFins, quarterFins * 3]],
   ['focus', [0, fins / 3, fins * 2 / 3], [fins / 6, halfFins, fins * 5 / 6]],
   ['expenses', [fins - 3, fins - 2, fins - 1], [0, 1, 2]],
-  ['notes', [0, 1, 5], [fins - 6, fins - 2, fins - 1]]
+  ['library', [0, 1, 5], [fins - 6, fins - 2, fins - 1]]
 ]) {
   test(`period motion follows ${view} geometry, reverses in place and settles`, () => {
     const r = createRibbon(new OrthographicCamera(), {})
@@ -576,7 +586,7 @@ test('rapid calendar steps do not amplify the plate turn', () => {
 })
 
 test('each ledger reflection and archive lift passes once, then stays at rest', () => {
-  for (const view of ['expenses', 'notes']) {
+  for (const view of ['expenses', 'library']) {
     const signals = createSignals(fins)
     signals.sync([], view, 'month', recordAt, { unit: 'month', direction: 1 })
     const last = new Float32Array(fins)
@@ -704,7 +714,7 @@ test('the task fin stops on the outer bend beside its row before unfolding towar
   }
 })
 test('extraction shows a lifted sheet in screen space, then docks six actual fins to its edges', () => {
-  for (const view of ['tasks', 'expenses', 'notes']) {
+  for (const view of ['tasks', 'expenses', 'library']) {
     const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
     const label = { style: {}, offsetWidth: 380, offsetHeight: 232 }
     const ribbon = createRibbon(camera, label)
@@ -749,7 +759,7 @@ function openReader(view) {
   return { r, label, draw }
 }
 
-for (const view of ['tasks', 'expenses', 'notes']) {
+for (const view of ['tasks', 'expenses', 'library']) {
   test(`${view} keeps the break and fragments exposed above or beside a phone reader`, () => {
     for (const [width, height, modelWidth, modelHeight] of [[320, 400, 320, 112], [844, 304, 394, 304]]) {
       const side = width !== modelWidth
@@ -856,7 +866,7 @@ test('pinning a preview seats all six tabs once without moving the text', () => 
   const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
   const label = { style: {}, offsetWidth: 380, offsetHeight: 232 }
   const r = createRibbon(camera, label)
-  r.setRows([{ kind: 'notes', id: 'a' }], 'notes', '')
+  r.setRows([{ kind: 'library', id: 'a' }], 'library', '')
   const weights = r.advance('archive', 0, true)
   const draw = (pinned, reduce = false, dt = .02) => r.update({ time: 0, dt, reduce, pinned,
     width: 770, height: 700, focus: {}, intro: 1, weights })
@@ -898,7 +908,7 @@ test('pinning a preview seats all six tabs once without moving the text', () => 
   draw(true, false, 0)
   assert.deepEqual(shardPoses(r), caught, 'closing mid-catch snapped the fragments back')
 })
-for (const view of ['tasks', 'expenses', 'notes']) {
+for (const view of ['tasks', 'expenses', 'library']) {
   test(`${view} fragments and background keep their initial drift speed while the text stays still`, () => {
     const label = { style: {}, offsetWidth: 480, offsetHeight: 306 }
     const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), label)
@@ -1056,8 +1066,8 @@ for (const view of ['tasks', 'expenses', 'notes']) {
       const drift = debris.map((_, i) => shift(baseline, displaced, i))
       assert.ok(drift.filter(px => px > 3).length >= 8, 'fragments only followed the camera')
       assert.ok(Math.max(...drift) - Math.min(...drift) > 2, 'fragments moved as a rigid group')
-      const near = halfFins + (view === 'notes' ? 6 : 4)
-      const middle = halfFins + (view === 'notes' ? 24 : view === 'expenses' ? 12 : 9)
+      const near = halfFins + (view === 'library' ? 6 : 4)
+      const middle = halfFins + (view === 'library' ? 24 : view === 'expenses' ? 12 : 9)
       const follow = shift(poses, r.poses, near)
       const tail = shift(poses, r.poses, middle)
       assert.ok(follow > 14 && tail > 2 && tail < follow * .75, `weak local pull: ${follow} → ${tail}px`)
@@ -1076,7 +1086,7 @@ for (const view of ['tasks', 'expenses', 'notes']) {
 }
 test('metal inlays stay at the edge instead of drawing stripes across the face', () => {
   const r = createRibbon(new OrthographicCamera(), {})
-  for (const view of ['tasks', 'expenses', 'notes', 'focus']) {
+  for (const view of ['tasks', 'expenses', 'library', 'focus']) {
     r.setRows([{ kind: view, weight: 1 }], view, '')
     r.update({ time: 0, dt: 0, reduce: true, width: 770, height: 700, focus: {}, intro: 1,
       weights: r.advance(formFor(view), 0, true) })
@@ -1178,7 +1188,7 @@ test('picking another fin gives the old card a full return while paging stays qu
   assert.ok(returnTime(1) <= 250)
 })
 test('card extraction clears neighbors before unfolding, reverses and hands off one plate at a time', () => {
-  for (const view of ['tasks', 'expenses', 'notes']) {
+  for (const view of ['tasks', 'expenses', 'library']) {
     const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
     const label = { style: {}, offsetWidth: 380, offsetHeight: 232 }
     const ribbon = createRibbon(camera, label)
@@ -1199,7 +1209,7 @@ test('card extraction clears neighbors before unfolding, reverses and hands off 
     const start = draw(1, true)
     ribbon.select(0, 26)
     const early = draw(12)
-    assert.ok(gap(start, early, view === 'notes' ? 32 : 27) > .12, `no clearance: ${view}`)
+    assert.ok(gap(start, early, view === 'library' ? 32 : 27) > .12, `no clearance: ${view}`)
     assert.ok(sheetWidth(early, 26) < 1.55, `premature unfolding: ${view}`)
     assert.equal(Number(label.style.opacity), 0)
     draw(8)
@@ -1234,7 +1244,7 @@ test('card extraction clears neighbors before unfolding, reverses and hands off 
   }
 })
 test('a card clears the viewport edges and keeps turning in the same direction', () => {
-  for (const [view, slot] of [['expenses', 0], ['tasks', 103], ['notes', fins - 1]]) {
+  for (const [view, slot] of [['expenses', 0], ['tasks', 103], ['library', fins - 1]]) {
     const camera = new OrthographicCamera()
     const ribbon = createRibbon(camera, { style: {}, offsetWidth: 388, offsetHeight: 244 })
     const width = 1080, height = 428
@@ -1357,10 +1367,10 @@ test('fins travel before resizing and a route change preserves the actual pose',
   assert.notEqual(flying[12], start[12])
   assert.ok(Math.abs(length(flying) - length(start)) < .001, 'resized before reaching the helix')
   ribbon.reset(false)
-  ribbon.setRows([{ kind: 'notes', id: 'n' }], 'notes', '')
-  const interrupted = draw('notes', 0)
+  ribbon.setRows([{ kind: 'library', id: 'n' }], 'library', '')
+  const interrupted = draw('library', 0)
   assert.ok(interrupted.every((v, i) => Math.abs(v - flying[i]) < .00001), 'jump on retarget')
-  assert.ok(length(draw('notes', 0, true)) > 1)
+  assert.ok(length(draw('library', 0, true)) > 1)
 })
 test('moving targets do not flip fins in mid-air', () => {
   const ribbon = createRibbon(new OrthographicCamera(), {})
@@ -1368,7 +1378,7 @@ test('moving targets do not flip fins in mid-air', () => {
   assert.equal(plates.length, fins * 16)
   const previous = plates.slice()
   let time = 0
-  for (const view of ['notes', 'focus', 'tasks', 'expenses', 'notes']) {
+  for (const view of ['library', 'focus', 'tasks', 'expenses', 'library']) {
     ribbon.reset(false)
     ribbon.setRows([{ kind: view, weight: 1 }], view, '')
     for (let frame = 0; frame <= 75; frame++) {
@@ -1402,7 +1412,7 @@ test('record waves respond to edits, not repainting or the passage of time', () 
   assert.equal(signals.advance(fins - 1, 0, true, false, true).lift, 1)
   signals.sync([{ kind: 'expenses', id: 'bill', weight: .25 }], 'expenses', '2026-12', recordAt)
   assert.equal(signals.advance(0, 0, true, false, false).level, .5)
-  signals.sync([], 'notes', 'empty', recordAt)
+  signals.sync([], 'library', 'empty', recordAt)
   assert.equal(signals.advance(0, 0, true, false, false).level, 0)
 })
 test('fins reverse in flight without teleporting, and reduced motion snaps all slots', () => {
@@ -1460,10 +1470,10 @@ test('ledger bridges narrow before reaching the rack and the centre files unfold
   r.setRows([{ kind: 'expenses', weight: 1 }], 'expenses', '')
   draw('expenses', 0, true)
   r.reset(false)
-  r.setRows([], 'notes', '')
+  r.setRows([], 'library', '')
   // The first visible frame can be just past halfway on a high-refresh display.
-  draw('notes', FOLD_DURATION * .502)
-  draw('notes', FOLD_DURATION * .098)
+  draw('library', FOLD_DURATION * .502)
+  draw('library', FOLD_DURATION * .098)
   const files = r.root.children[4]
   const height = slot => {
     const i = r.order.findIndex(p => p.slot === slot) * 16
@@ -1471,7 +1481,7 @@ test('ledger bridges narrow before reaching the rack and the centre files unfold
   }
   assert.ok(new Vector3().fromArray(r.poses, (halfFins + 2) * 16 + 4).length() < .1, 'tall rung crossed the rack')
   assert.ok(files.visible && height(halfFins) > .2 && height(0) === 0, 'all files appeared together')
-  draw('notes', FOLD_DURATION * .4)
+  draw('library', FOLD_DURATION * .4)
   assert.ok(height(0) > .99 && height(halfFins) > .99)
 })
 test('the archive opens from the middle rows and retracts symmetrically from both ends', () => {
@@ -1632,8 +1642,8 @@ test('task fins match the list filters and ignore the archive search', () => {
   assert.equal(tasks(1).at(-1).id, 'past')
   assert.equal(tasks(2)[0].detail, '已完成')
 })
-test('only home uses the station camera; all fin shapes have independent framing', () => {
-  assert.deepEqual(['home', 'tasks', 'focus', 'expenses', 'notes'].map(formFor),
+test('collection owns the archive; all fin shapes have independent framing', () => {
+  assert.deepEqual(['home', 'tasks', 'focus', 'expenses', 'library'].map(formFor),
     ['station', 'mobius', 'turbine', 'helix', 'archive'])
   const params = { tilt: .6, zoom: 1.2, open: 1, aspect: 1.2, field: true }
   const initial = frameStation(params)
@@ -1665,9 +1675,9 @@ test('the outer archive rows clear the frame as the running rotor unfolds', () =
   draw('focus', 0, true)
   draw('focus', 10)
   r.reset(false)
-  r.setRows([{ kind: 'notes', text: '长'.repeat(4000) }], 'notes', '')
+  r.setRows([{ kind: 'library', text: '长'.repeat(4000) }], 'library', '')
   for (let frame = 1; frame <= 72; frame++) {
-    const half = draw('notes', FOLD_DURATION / 72), m = r.poses
+    const half = draw('library', FOLD_DURATION / 72), m = r.poses
     for (let j = 0; j < m.length; j += 16) {
       const edge = Math.abs(m[j + 12]) + (Math.abs(m[j]) + Math.abs(m[j + 4]) + Math.abs(m[j + 8])) / 2
       assert.ok(edge < half, `clipped archive fin ${j / 16} on frame ${frame}`)
@@ -1675,7 +1685,7 @@ test('the outer archive rows clear the frame as the running rotor unfolds', () =
   }
 })
 test('hover tilt reaches the next fin after the target and returns without tilting distant fins', () => {
-  for (const view of ['tasks', 'expenses', 'notes', 'focus']) {
+  for (const view of ['tasks', 'expenses', 'library', 'focus']) {
     const r = createRibbon(new OrthographicCamera(-9, 9, 5, -5), {})
     const weights = r.advance(formFor(view), 0, true)
     r.setRows(Array.from({ length: fins }, (_, id) => ({ id, kind: view })), view, '')
@@ -1691,7 +1701,7 @@ test('hover tilt reaches the next fin after the target and returns without tilti
     const start = r.poses.slice()
     const changed = slot => r.poses.subarray(slot * 16 + 4, slot * 16 + 12)
       .some((v, i) => Math.abs(v - start[slot * 16 + 4 + i]) > .00001)
-    const next = halfFins + (view === 'notes' ? 6 : view === 'expenses' ? 3 : 1)
+    const next = halfFins + (view === 'library' ? 6 : view === 'expenses' ? 3 : 1)
     point(halfFins)
     draw()
     assert.ok(changed(halfFins) && !changed(next), `${view} lifted in unison`)
@@ -1703,7 +1713,7 @@ test('hover tilt reaches the next fin after the target and returns without tilti
   }
 })
 test('looking across a model changes depth, keeps labels registered, and returns to rest', () => {
-  for (const view of ['tasks', 'expenses', 'notes']) {
+  for (const view of ['tasks', 'expenses', 'library']) {
     const camera = new OrthographicCamera()
     const label = { style: {}, offsetWidth: 388, offsetHeight: 244 }
     const r = createRibbon(camera, label)
@@ -1736,7 +1746,7 @@ test('looking across a model changes depth, keeps labels registered, and returns
   }
 })
 test('inspection zoom holds its anchor, pans, survives reading and resets on a new form', () => {
-  for (const view of ['tasks', 'expenses', 'notes']) {
+  for (const view of ['tasks', 'expenses', 'library']) {
     const camera = new OrthographicCamera(-5.5, 5.5, 5, -5)
     const label = { style: {}, offsetWidth: 428, offsetHeight: 264 }
     const r = createRibbon(camera, label)
@@ -1796,7 +1806,7 @@ test('retrieval pushes into the selected region before the paper opens', () => {
   assert.ok(length() > base * 1.22, 'no optical push before pickup')
 })
 test('zooming over empty corners keeps the model in reach on tall and wide canvases', () => {
-  for (const view of ['tasks', 'expenses', 'notes']) {
+  for (const view of ['tasks', 'expenses', 'library']) {
     const camera = new OrthographicCamera()
     const r = createRibbon(camera, {})
     r.setRows([], view, '')
@@ -1886,8 +1896,8 @@ test('backup validation refuses invalid IDs, dates, flags and timer fields', () 
   }
 })
 
-test('新增同状态任务或等长随记时，色段跟随可见记录，清空后恢复银色', () => {
-  for (const view of ['tasks', 'notes']) {
+test('新增同状态任务或不同类型收藏时，色段跟随可见记录，清空后恢复银色', () => {
+  for (const view of ['tasks', 'library']) {
     const r = createRibbon(new OrthographicCamera(), {})
     const weights = r.advance(formFor(view), 0, true)
     const draw = rows => {
@@ -1898,7 +1908,7 @@ test('新增同状态任务或等长随记时，色段跟随可见记录，清�
       return colors
     }
     const empty = draw([])
-    const rows = ['电路', '信号', '测量'].map((text, id) => ({ kind: view, date, text, id }))
+    const rows = ['电路', '信号', '测量'].map((text, id) => ({ kind: view, date, text, id, type: ['论文', '网站', '视频'][id] }))
     const one = draw(rows.slice(0, 1)), three = draw(rows)
     assert.notDeepEqual(three, one, view)
     const hues = new Set()
@@ -1909,7 +1919,7 @@ test('新增同状态任务或等长随记时，色段跟随可见记录，清�
       assert.ok(view === 'tasks' ? green - blue > 24 : Math.abs(red - green) > 24, `${view}: ${slot}`)
       hues.add(Math.sign(red - green))
     }
-    if (view === 'notes') assert.equal(hues.size, 2, '随记色段只有同一种色调')
+    if (view === 'library') assert.equal(hues.size, 2, '收藏色段只有同一种色调')
     assert.deepEqual(draw(rows.slice(0, 1)), one)
     assert.deepEqual(draw([]), empty)
   }
@@ -1931,7 +1941,7 @@ test('task ring colours stay continuous across bends, status changes and the sea
   }
 })
 
-test('record status, length, category and monthly usage change the visible metal without changing slots', () => {
+test('record status, reading state, category and monthly usage change the visible metal without changing slots', () => {
   const frame = (view, row, usage) => {
     const r = createRibbon(new OrthographicCamera(), {})
     r.setRows([row], view, '', null, { date, usage })
@@ -1949,8 +1959,8 @@ test('record status, length, category and monthly usage change the visible metal
     assert.notDeepEqual(task.tint, due.tint)
   }
   assert.notDeepEqual(overdue.tint, done.tint)
-  const note = text => frame('notes', { kind: 'notes', text })
-  assert.ok(note('实验记录'.repeat(200)).span > note('短文').span)
+  const resource = unread => frame('library', { type: '网站', unread })
+  assert.ok(resource(true).span > resource(false).span)
   const bill = (accent, weight = 1, usage) => frame('expenses', { kind: 'expenses', accent, weight }, usage)
   const meal = bill(0xb68a67), train = bill(0x536573)
   assert.deepEqual(meal.positions, train.positions)

@@ -7,7 +7,7 @@ export async function metalChecks(browser) {
   try {
     const root = 'http://127.0.0.1/'
     const modules = ['src/engine/ribbon.js', 'src/engine/motion.js', 'src/engine/camera.js',
-      'src/engine/orbit.js',
+      'src/engine/archive.js',
       'src/engine/surface.js', 'src/vendor/yhmx/kinetics.js', 'node_modules/three/build/three.module.js',
       'node_modules/three/build/three.core.js', 'node_modules/three/examples/jsm/geometries/RoundedBoxGeometry.js']
     for (const path of modules) await page.route(root + path, route => route.fulfill({ path }))
@@ -25,11 +25,11 @@ export async function metalChecks(browser) {
       const camera = new T.OrthographicCamera(-9, 9, 5, -5, .1, 60)
       scene.add(camera, new T.HemisphereLight(0xeaf4ff, 0x929da8, 1.335))
       const r = createRibbon(camera, { style: {}, offsetWidth: 480, offsetHeight: 306 })
-      const [plates, contacts, tabs, ticks, files, , substrate] = r.root.children
+      const [plates, contacts, tabs, ticks, files, substrate] = r.root.children
       const gl = renderer.getContext()
       const pixels = new Uint8Array(width * height * 4)
       // Measure the whole wave, including the overlapping translucent bodies below the spines.
-      r.setRows([{ kind: 'notes', text: '实验记录' }], 'notes', '')
+      r.setRows([{ type: '视频', unread: true }], 'library', '')
       const archive = r.advance('archive', 0, true)
       const blueShare = [false, true].map(night => {
         r.update({ time: 0, dt: 0, reduce: true, width, height, night, focus: {}, intro: 1, weights: archive })
@@ -81,7 +81,7 @@ export async function metalChecks(browser) {
         })
       }
       const results = []
-      for (const view of ['tasks', 'expenses', 'notes']) {
+      for (const view of ['tasks', 'expenses', 'library']) {
         r.reset(true)
         r.setRows([{ kind: view }], view, '')
         const weights = r.advance(formFor(view), 0, true)

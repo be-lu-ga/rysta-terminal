@@ -119,7 +119,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   function stageFrame(next) {
     const box = canvas.getBoundingClientRect()
     const span = next ? frameRibbon(box.width / box.height, {
-      turbine: Number(next === 'focus'), helix: Number(next === 'expenses'), archive: Number(next === 'notes')
+      turbine: Number(next === 'focus'), helix: Number(next === 'expenses'), archive: 0
     }).span : camera.right * 2
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, scale: box.width / span }
   }
@@ -653,8 +653,8 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         controls.querySelector('[data-act=zoom-out]').disabled = true
         canvas.classList.remove('pickable')
         if (canvas.matches('.magnified, .reading')) {
-        canvas.classList.remove('magnified', 'reading')
-        delete canvas.dataset.reader
+          canvas.classList.remove('magnified', 'reading')
+          delete canvas.dataset.reader
           resize()
         }
       }
@@ -664,9 +664,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         ribbon.setRows([], next)
         wall.hit = e => {
           if (passage || !wall.records.length) return
-          const hit = ribbon.hit(...position(e.clientX, e.clientY))
-          const row = hit && wall.bands?.rows[hit.slot]
-          if (row >= 0 && hit) return { slot: hit.slot, row }
+          return ribbon.hit(...position(e.clientX, e.clientY))
         }
       }
       if (origin) {

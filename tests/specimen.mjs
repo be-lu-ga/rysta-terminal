@@ -28,18 +28,27 @@ export async function specimenChecks(browser, url) {
     const changed = (a, b) => a.filter((n, i) => Math.abs(n - b[i]) > 20).length
     try {
       await page.goto(`${url}?demo=1#notes`)
-      await page.waitForSelector('#world[data-intro=done][data-fold=done]')
+      await page.waitForSelector('#panel.blog[open] .post')
+      assert.ok(await page.locator('#world').isHidden(), 'blog still has a 3D background')
+      assert.equal(await page.locator('body:is([data-scene=loading],[data-scene=ready])').count(), 0,
+        'opening the blog initialized the model renderer')
       const row = page.locator('.slip > [data-act=extract]').first()
+      const selected = await page.locator('.post').first().getAttribute('data-id')
       if (mobile) await row.tap()
       else {
         await row.focus()
         await page.keyboard.press('Enter')
       }
-      await page.waitForSelector('#world[data-card=open] ~ #cassette:not([inert])')
-      const record = () => page.getAttribute('#cassette .paper-card', 'data-id')
-      const selected = await record()
-      const inspect = page.locator('#cassette [data-act=inspect-file]')
-      assert.ok(await inspect.isVisible(), 'no inspection entry on the pinned archive card')
+      const article = page.locator(`.blog-article[data-id="${selected}"]`)
+      await article.waitFor()
+      assert.deepEqual(await article.locator('.post-toolbar button').allTextContents(), ['返回随记', '编辑'])
+      assert.equal(await article.locator('[data-act=inspect-file]').count(), 0)
+      await click(article.locator('[data-act=back-notes]'))
+      await page.selectOption('.search select', 'tasks')
+      const task = await page.locator('.slip').first().getAttribute('data-id')
+      await click(row)
+      const card = page.locator(`#cassette .paper-card[data-id="${task}"]`)
+      const inspect = card.locator('[data-act=inspect-file]')
       await click(inspect)
       await state('assembled')
       assert.ok(await dialog.evaluate(el => el.matches(':modal') && el.contains(document.activeElement) &&
@@ -77,8 +86,8 @@ export async function specimenChecks(browser, url) {
       if (mobile) await action('close')
       else await page.keyboard.press('Escape')
       await dialog.waitFor({ state: 'hidden' })
-      assert.equal(await page.getAttribute('#world', 'data-card'), 'open')
-      assert.equal(await record(), selected)
+      assert.ok(await card.isVisible())
+      assert.equal(new URL(page.url()).hash, '#notes')
       assert.ok(await inspect.evaluate(el => el === document.activeElement), 'lost focus on return to the reader')
       assert.deepEqual(errors, [])
     } finally {

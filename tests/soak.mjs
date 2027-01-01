@@ -35,7 +35,7 @@ try {
   await page.waitForSelector('body[data-view=home]')
   const start = Date.now()
   for (let cycle = 1; cycle <= 24; cycle++) {
-    for (const [view, form] of Object.entries({ tasks: 'mobius', focus: 'turbine', expenses: 'helix', notes: 'archive' })) {
+    for (const [view, form] of Object.entries({ tasks: 'mobius', focus: 'turbine', expenses: 'helix', library: 'archive' })) {
       await page.click(`nav a[href="#${view}"]`)
       await page.waitForSelector(`#world[data-form=${form}][data-intro=done][data-fold=done]`)
       if (view === 'tasks' && (cycle === 1 || cycle === 24)) {
@@ -48,6 +48,9 @@ try {
         console.log('Task FPS:', fps.toFixed(1))
       }
     }
+    await page.click('nav a[href="#notes"]')
+    await page.waitForSelector('#panel.blog[open] .post')
+    assert.ok(await page.locator('#world').isHidden())
     await page.click('nav a[href="#growth"]')
     await page.waitForSelector('.year-canvas canvas[data-month-points]')
     await page.click('nav a[href="#home"]')
@@ -61,7 +64,7 @@ try {
       console.log(`Cycle ${cycle}: ${(usedSize / 1048576).toFixed(2)} MiB JS heap after GC`)
     }
   }
-  console.log(`144 view changes in ${Math.round((Date.now() - start) / 1000)}s, no active context loss`)
+  console.log(`168 view changes in ${Math.round((Date.now() - start) / 1000)}s, no active context loss`)
 } finally {
   await browser?.close()
   await server.close()
