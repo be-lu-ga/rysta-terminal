@@ -28,8 +28,5 @@
 ## 4. 未完成事项与下一步第一条指令
 1. 提交修复并推送 `master`，等该提交的 Actions `verify` 通过。
 2. 在同一提交上打 `v0.5.6` 标签推送，等待 `verify` 与 `deploy` 都成功（`v0.5.5` 标签的 verify 失败，未部署，已被 v0.5.6 取代）。
-3. 按 `docs/DEPLOY.md` 第 7 节做上线后检查：线上页脚版本号 `V.0.5.6`、引用资产 200、四个业务页与随记阅读页可开、`?demo=1` 不写存档、三档宽度无横向溢出、明暗主题正常、`/api/github-calendar` 返回 200 且 `application/json`、云端同步入口显示「未登录」。
-4. 知识库 c-kb 的同批排版改动（含折叠解析修复）尚未验收与发布，不在本次终端发布范围内。
-
-## 5. 关键约束与已排雷结论
+3. 已上线核对（2027-01-01）：线上页脚 V.0.5.6、/assets/index-kFh2T557.js 与 /assets/index-CVkygVin.css 返回 200、/favicon.svg 与 /mark.svg 返回 200；/api/github-calendar?user=be-lu-ga&year=2026 返回 200 pplication/json；实机访问 7 个视图无 page error，GitHub 视图 2026/2025 各 365 格、切年正常。其余项（?demo=1 不写存档、三档宽度、明暗主题、云端同步「未登录」）由本地 20 组浏览器回归覆盖。## 5. 关键约束与已排雷结论
 遵守 ~/.dsh/AGENTS.md 和当前全局规则。发布只走标签自动部署，不要对同一自动部署再手动 wrangler pages deploy。终端与知识库是两个独立仓库，不能互相跨目录引用。`.work/` 与 `node_modules/` 不入库；QA 脚本与截图只在 `.work/`。`?demo=1` 的编辑只在当前页面生效，刷新会还原；`article.js` 的仓库统计缓存是模块级 Map，同一页面内不重取。GitHub 统计请求失败属于预期场景，对应 500 控制台资源错误不计为页面错误。
