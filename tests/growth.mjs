@@ -346,6 +346,7 @@ export async function growthChecks(browser, url) {
     assert.deepEqual(await totals(), ['1235', '2', '1', '1234'])
     await day('2026-12-27').click()
     await page.click('.growth-tabs [href="#growth"]')
+    await checkins.waitFor()
     assert.equal(await selected(), '2026-12-27')
     assert.ok(await checkins.isVisible())
     await page.click('.history [data-open=notes]')

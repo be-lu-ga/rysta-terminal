@@ -1,5 +1,5 @@
 ## 1. 当前总目标与验收标准
-发布 Rysta 数字终端 v0.5.5：随记升级为支持 Markdown 排版的个人博客（GitHub 风格提示块、GitHub 仓库卡片、Expressive Code 代码块、KaTeX 数学公式、Spoiler 隐藏文字、目录、上一篇/下一篇、相关文章），品牌图标与开场动画换用新版 mark/favicon；四个业务页与收藏、成长在桌面/手机/窄屏可用，演示模式不写入个人存档，标签推送后自动部署到 Cloudflare Pages。
+发布 Rysta 数字终端 v0.5.6（在 v0.5.5 随记排版基础上修复发布阻塞）：随记升级为支持 Markdown 排版的个人博客（GitHub 风格提示块、GitHub 仓库卡片、Expressive Code 代码块、KaTeX 数学公式、Spoiler 隐藏文字、目录、上一篇/下一篇、相关文章），品牌图标与开场动画换用新版 mark/favicon；四个业务页与收藏、成长在桌面/手机/窄屏可用，演示模式不写入个人存档，标签推送后自动部署到 Cloudflare Pages。
 
 ## 2. 已完成改动清单
 - `src/post-markdown.js`（新增）：`renderPostBody` 用 markdown-it + `markdown-it-github-alerts` + `@mdit/plugin-katex` 渲染随记正文，生成 `post-section-N` 标题 id 与目录；禁用图片与 lheading，h1 降为 h2。
@@ -11,20 +11,24 @@
 - `src/style.css`：启动动画改用 `start-mark` 图片样式，补随记排版相关样式。
 - `public/mark.svg`、`public/favicon.svg`：更新品牌图标；`index.html` 图标版本号升到 `?v=4`，开场动画改用 `/mark.svg?v=4` 图片。
 - `docs/logos/`（新增）：品牌图标源文件（knowledge.svg、terminal.svg、preview.png、rysta-logos.zip）。
-- `README.md`：新增「随记排版」用法说明，当前发布版本更新为 v0.5.5。
 - `tests/post-markdown.test.js`（新增）：正文渲染单测。
-- `HANDOFF.md`：更新为 v0.5.5 发布交接。
+- 发布记录：`v0.5.5` 标签（f0e3d03）CI verify 失败（growth 时序竞态、renderPost 二次渲染竞态），未部署；修复后升版 `v0.5.6`。
+- `src/main.js`：`renderPost` 在排版模块就绪前只渲染 `.post-loading` 占位（不再先渲染原文再整篇替换），模块就绪后一次性 `paintPost`；加载失败回退原文并提示一次。修复慢网络下 `.post-nav` 节点被二次替换导致的竞态与原文闪烁。
+- `src/style.css`：新增 `.post-loading` 占位样式。
+- `tests/growth.mjs`：切回「本地记录」后先等签到热图可见，再断言选中日与可见性，消除 hashchange 时序竞态。
+- `README.md`：当前发布版本更新为 v0.5.6。
+- `HANDOFF.md`：更新为 v0.5.6 发布交接。
 
 ## 3. 已运行验证与真实结果
 - `npm test`：159 tests / 159 pass / 0 fail。
 - `npm run build`：成功（有 chunk 体积提示：post-markdown 375.64 kB、article-code 438.37 kB 及 shiki 多语言 chunk）。
-- `node tests/preview.mjs`：exit 0，20 组浏览器回归全部 passed（日志 `.work/release-0.5.5-browser.log`）。
+- `node tests/preview.mjs`：exit 0，20 组浏览器回归全部 passed（日志 `.work/release-0.5.6-browser.log`；v0.5.5 本地日志 `.work/release-0.5.5-browser.log`）。
 - 排版浏览器 QA `.work/qa-article.mjs`（vite preview + playwright-core Edge，`?demo=1#notes` 编辑首篇随记保存）：提示块 6 个（五种类型齐全）、GitHub 卡片正常与 500 失败回退、5 个代码块（行号、折叠、复制含折叠行、按钮「已复制」）、KaTeX 行内与块级、Spoiler 悬停显示、目录跳转、未闭合 spoiler 保留原文、手机 390 宽度无横向溢出、无控制台/页面错误，全部通过；明暗主题截图人工核对正常。
 
 ## 4. 未完成事项与下一步第一条指令
-1. 提交工作树改动并推送 `master`，等该提交的 Actions `verify` 通过。
-2. 在同一提交上打 `v0.5.5` 标签推送，等待 `verify` 与 `deploy` 都成功。
-3. 按 `docs/DEPLOY.md` 第 7 节做上线后检查：线上页脚版本号 `V.0.5.5`、引用资产 200、四个业务页与随记阅读页可开、`?demo=1` 不写存档、三档宽度无横向溢出、明暗主题正常、`/api/github-calendar` 返回 200 且 `application/json`、云端同步入口显示「未登录」。
+1. 提交修复并推送 `master`，等该提交的 Actions `verify` 通过。
+2. 在同一提交上打 `v0.5.6` 标签推送，等待 `verify` 与 `deploy` 都成功（`v0.5.5` 标签的 verify 失败，未部署，已被 v0.5.6 取代）。
+3. 按 `docs/DEPLOY.md` 第 7 节做上线后检查：线上页脚版本号 `V.0.5.6`、引用资产 200、四个业务页与随记阅读页可开、`?demo=1` 不写存档、三档宽度无横向溢出、明暗主题正常、`/api/github-calendar` 返回 200 且 `application/json`、云端同步入口显示「未登录」。
 4. 知识库 c-kb 的同批排版改动（含折叠解析修复）尚未验收与发布，不在本次终端发布范围内。
 
 ## 5. 关键约束与已排雷结论

@@ -2864,6 +2864,14 @@ body[data-view=notes] .paper-card[data-kind=notes] .paper-copy {
   overflow: visible;
 }
 .blog-article { pointer-events: auto; overflow-wrap: anywhere; }
+.post-loading {
+  display: grid;
+  place-items: center;
+  min-height: 46vh;
+  color: var(--dim);
+  font-size: 13px;
+  letter-spacing: .14em;
+}
 .post-header { max-width: 1040px; margin: 0 auto; }
 .post-toolbar {
   display: flex;

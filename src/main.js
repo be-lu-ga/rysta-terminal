@@ -276,24 +276,39 @@ function postNeighbors(row) {
   }
 }
 let renderPostBody, postRenderer
-function renderPost(row) {
-  if (!postRenderer) {
-    postRenderer = Promise.all([import('./post-markdown.js'), import('katex/dist/katex.min.css')]).then(([md]) => {
-      renderPostBody = md.renderPostBody
-      if (postId) paintEntries()
-    }).catch(() => {
-      postRenderer = null
-      if (postId) alertUser('排版加载失败，已显示随记原文')
-    })
-  }
+function paintPost(row) {
   const scroll = scrollY
-  const focused = document.activeElement.matches('.post-title')
+  // 占位替换后焦点会落回对话框本身，此时也需要把焦点交给标题。
+  const focused = document.activeElement.matches('.post-title') || document.activeElement === document.body || document.activeElement === panel
   const { previous, next, related } = postNeighbors(row)
   panel.innerHTML = blogArticle(row, previous, next, related, renderPostBody)
   hydrate(panel)
   enhanceArticle(panel)
   if (focused) focusQuietly($('.post-title'))
   window.scrollTo(0, scroll)
+}
+function renderPost(row) {
+  if (renderPostBody) return paintPost(row)
+  if (!postRenderer) {
+    postRenderer = Promise.all([import('./post-markdown.js'), import('katex/dist/katex.min.css')]).then(([md]) => {
+      renderPostBody = md.renderPostBody
+      if (postId && current === 'notes') {
+        const latest = data.notes.find(item => item.id === postId)
+        if (latest) paintPost(latest)
+      }
+    }).catch(() => {
+      postRenderer = null
+      if (postId && current === 'notes') {
+        const latest = data.notes.find(item => item.id === postId)
+        if (latest) paintPost(latest)
+        alertUser('排版加载失败，已显示随记原文')
+      }
+    })
+  }
+  // 排版模块就绪前只显示占位，避免先渲染原文再整篇替换（会替换掉已挂载的节点并造成闪烁）。
+  if (!panel.querySelector('.post-loading')) {
+    panel.innerHTML = '<div class="post-loading" role="status">排版加载中…</div>'
+  }
 }
 function openPost(id) {
   if (!postId) notesReturn = { id, page: scrollY, period: periods.notes, search: filters.search, slot: localSlot }
