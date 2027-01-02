@@ -2,7 +2,6 @@ import * as T from 'three'
 import { makeIsland } from './island.js'
 import { frameStation, frameRibbon } from './engine/camera.js'
 import { createRibbon, formFor } from './engine/ribbon.js'
-import { projectReader } from './library-wall.js'
 import { createPlate } from './engine/plate.js'
 import { smooth, Spring } from './vendor/yhmx/kinetics.js'
 
@@ -21,6 +20,19 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   const ribbon = createRibbon(camera, sheet)
   const { lens } = ribbon
   const plate = createPlate(canvas, ribbon, camera)
+  let tower, loadingTower
+  function loadTower() {
+    loadingTower ??= import('./engine/archive-tower.js').then(({ createTower }) => createTower(camera, lens))
+      .then(model => {
+        tower = model
+        tower.root.visible = false
+        camera.add(tower.root)
+        request()
+      }).catch(() => {
+        loadingTower = null
+        request()
+      })
+  }
   const controls = document.querySelector('.lens-controls')
   const scaleLabel = document.querySelector('#magnification')
   const blueprintButton = controls.querySelector('[data-act=blueprint]')
@@ -127,6 +139,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     if (!passage) return
     passage = null
     delete document.body.dataset.indexFold
+    canvas.style.opacity = ''
     ribbon.root.position.set(0, 0, -16)
     if (wall) wall.layer.removeAttribute('style')
     resize()
@@ -255,7 +268,18 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
     if (island) island.root.visible = home
-    ribbon.root.visible = !home
+    const arrival = passage ? ribbon.foldProgress : 1
+    const pending = wall && !tower && loadingTower
+    const archive = wall && tower
+    ribbon.root.visible = !home && !wall
+    if (tower) tower.root.visible = !!archive
+    if (archive) canvas.dataset.archive = 'tower'
+    else if (pending) canvas.dataset.archive = 'loading'
+    else if (wall) canvas.dataset.archive = 'list'
+    else delete canvas.dataset.archive
+    if (passage) {
+      canvas.style.opacity = smooth((arrival - .12) / .65)
+    }
     let animate = !reduce || spin
     if (!home) {
       if (!reduce) ribbonTime += elapsed
@@ -266,11 +290,16 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       const shift = gutter * (1 - pan)
       const approach = preview ? 0 : readingWide && width > overviewWidth ? progress : 1
       const pressed = !press?.survey && press?.plate?.row >= 0 ? press.plate.slot : -1
-      const { phase, moving, settled, card, probe } = ribbon.update({ time: ribbonTime, dt: elapsed, reduce,
+      const { phase, moving, settled, card, probe } = archive ? tower.update(wall, elapsed, reduce, ribbonTime)
+        : wall ? { phase: 'archive', moving: false, settled: !pending, card: wall.reader ? 'open' : 'closed', probe: -1 }
+        : ribbon.update({ time: ribbonTime, dt: elapsed, reduce,
         width, height, night, focus, intro, weights, shift, reading, approach, pressed, pinned, transfer, wall, outgoingSlot: passage?.outgoingSlot,
         reader: reader && { cardX, cardY, modelWidth, modelHeight } })
       if (wall) {
-        projectReader(wall, ribbon.poses)
+        if (archive && passage) {
+          tower.root.position.x += ribbon.root.position.x
+          tower.root.position.y += ribbon.root.position.y
+        }
         if (wall.reader && stage.classList.contains('inspecting')) loupeButton.click()
       }
       if (transfer) {
@@ -285,7 +314,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         if (card === 'closed') clearTransfer()
       }
       if (reading.print > 0 && reading.print < 1) sheet.style.setProperty('--print', reading.print)
-      const fold = settled ? 'done' : 'moving'
+      const fold = settled && !passage ? 'done' : 'moving'
       if (canvas.dataset.fold !== fold) canvas.dataset.fold = fold
       if (canvas.dataset.card !== card) canvas.dataset.card = card
       if (card !== 'moving' || !reading.print) readyToRead(card)
@@ -294,15 +323,15 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
         canvas.dataset.zoom = scale
         scaleLabel.textContent = `${Math.round(lens.scale * 100)}%`
       }
-      const visible = intro === 1 && settled && card === 'closed'
+      const visible = intro === 1 && !passage && settled && card === 'closed' && (!wall || !!tower)
       if (probe >= 0) lastProbe = probe
       if (controls.hidden !== !visible) controls.hidden = !visible
-      const scanning = !passage && plate.draw(view, width, height, night, reduce, now, visible, probe, wall)
+      const scanning = !passage && plate.draw(view, width, height, night, reduce, now, visible, probe, wall, archive ? tower : ribbon)
       projectRows(visible && !wall ? ribbon.anchor : null)
       if (canvas.dataset.phase !== phase) canvas.dataset.phase = phase
       const standby = view === 'focus' && phase !== 'running' && phase !== 'finished'
       if (settled && intro === 1 && !moving && (standby || card === 'open')) animate = false
-      if (wall) animate = !settled || moving
+      if (wall) animate = !!passage || moving
       if (reveal.moving || (scanning && !reduce)) animate = true
     }
     renderer.render(scene, camera)
@@ -359,7 +388,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
     return over
   }
   function canZoom() {
-    return active && view !== 'focus' && canvas.dataset.fold === 'done' &&
+    return active && (!wall || !!tower) && view !== 'focus' && canvas.dataset.fold === 'done' &&
       canvas.dataset.intro === 'done' && canvas.dataset.card === 'closed'
   }
   function zoomBy(...args) {
@@ -395,7 +424,7 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
   function survey(x, y) {
     if (!canZoom()) return
     if (x === undefined && lastProbe >= 0) {
-      const [u, v] = ribbon.project(lastProbe)
+      const [u, v] = (wall && tower ? tower : ribbon).project(lastProbe)
       if (u >= 0 && u <= 1 && v >= 0 && v <= 1) {
         x = u * width
         y = v * height
@@ -661,10 +690,11 @@ export function createScene(canvas, onPick, onHover, projectRows, readyToRead) {
       view = next
       active = next !== 'home'
       if (wall) {
+        loadTower()
         ribbon.setRows([], next)
         wall.hit = e => {
-          if (passage || !wall.records.length) return
-          return ribbon.hit(...position(e.clientX, e.clientY))
+          if (passage || !wall.records.length || !tower) return
+          return tower.hit(...position(e.clientX, e.clientY))
         }
       }
       if (origin) {

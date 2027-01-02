@@ -40,8 +40,15 @@ function print(ctx, w, h, view, ink, blueprint) {
   ctx.lineWidth = .8
   ctx.beginPath()
   if (view === 'library') {
-    ctx.rotate(-.18)
-    for (let i = -2; i <= 2; i++) ctx.rect(-radius + 4 * i, -radius * .75 + i * 14, radius * 2, radius * 1.5)
+    ctx.moveTo(0, -unit * .46)
+    ctx.lineTo(0, unit * .46)
+    const scale = Math.min(w / 7.5, h / 7.6)
+    const tilt = Math.atan(6.45 / 16)
+    for (const [height, outer] of [[4.02, 2.14], [2.32, 2.73], [.62, 3.22]]) {
+      const y = (2.55 - height) * Math.cos(tilt) * scale
+      ctx.moveTo(outer * scale, y)
+      ctx.ellipse(0, y, outer * scale, outer * scale * Math.sin(tilt), 0, 0, tau)
+    }
   } else if (view === 'expenses') {
     ctx.rotate(-.297)
     for (const y of [-.4, 0, .4]) {
@@ -88,7 +95,7 @@ export function createPlate(canvas, ribbon, camera) {
   canvas.after(overlay, loupe)
   const ctx = overlay.getContext('2d')
   let printed, ink, ground, survey, drawn = false
-  function draw(view, w, h, night, reduce, now, visible, probe, wall) {
+  function draw(view, w, h, night, reduce, now, visible, probe, wall, model = ribbon) {
     const stage = canvas.parentElement
     const blueprint = stage.classList.contains('blueprint')
     const ratio = Math.min(2, devicePixelRatio)
@@ -112,7 +119,7 @@ export function createPlate(canvas, ribbon, camera) {
     if (!visible || (survey && now - survey.time > 1700)) survey = null
     drawn = visible && (blueprint || !!survey || probe >= 0)
     if (!drawn) return false
-    const poses = ribbon.poses, px = w / (2 * camera.right)
+    const poses = model.poses, px = w / (2 * camera.right)
     const x = i => w / 2 + poses[16 * i + 12] * px
     const y = i => h / 2 - poses[16 * i + 13] * px
     ctx.strokeStyle = ctx.fillStyle = ink
@@ -124,7 +131,13 @@ export function createPlate(canvas, ribbon, camera) {
         ctx.moveTo(x(first), y(first))
         for (let i = first + step; i < end; i += step) ctx.lineTo(x(i), y(i))
       }
-      for (let col = 0; col < stride; col++) {
+      if (wall && model !== ribbon) {
+        trace(0, 3, 1)
+        trace(3, 10, 1)
+        ctx.closePath()
+        trace(10, 20, 1)
+        ctx.closePath()
+      } else for (let col = 0; col < stride; col++) {
         trace(col, poses.length / 16, stride)
         if (stride === 1) ctx.closePath()
       }
@@ -135,6 +148,8 @@ export function createPlate(canvas, ribbon, camera) {
       ctx.globalAlpha = 1
     }
     function mark(i, detail) {
+      const row = model.rowAt ? model.rowAt(i) : i
+      if (row < 0) return
       const a = x(i), b = y(i)
       if (a < 0 || a > w || b < 0 || b > h) return
       const sign = a > w / 2 ? -1 : 1
@@ -149,7 +164,7 @@ export function createPlate(canvas, ribbon, camera) {
       ctx.stroke()
       ctx.font = 'bold 11px Consolas, monospace'
       ctx.textAlign = sign < 0 ? 'right' : 'left'
-      const label = `F.${String(i + 1).padStart(3, '0')}`
+      const label = `F.${String(row + 1).padStart(3, '0')}`
       ctx.strokeStyle = ground
       ctx.lineWidth = 3
       ctx.strokeText(label, sign * 28, dy - 4)
@@ -178,6 +193,7 @@ export function createPlate(canvas, ribbon, camera) {
       ctx.stroke()
       const used = []
       for (let i = 0; i < poses.length / 16; i++) {
+        if (model.rowAt?.(i) < 0) continue
         if (Math.hypot(x(i) - a, y(i) - b) > radius || x(i) < 0 || x(i) > w || y(i) < 0 || y(i) > h) continue
         if (used.some(j => Math.abs(x(j) - x(i)) < 153 && Math.abs(y(j) - y(i)) < 72)) continue
         mark(i, false)

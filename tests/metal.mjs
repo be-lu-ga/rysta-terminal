@@ -56,10 +56,10 @@ export async function metalChecks(browser) {
       const detail = core.map(i => pixels[i * 4 + 1])
       const insert = { window, solid: core.length, contrast: Math.max(...detail) - Math.min(...detail) }
       plates.visible = true
-      const measure = base => {
+      const measure = angle => {
         plates.instanceMatrix.array.fill(0)
         r.debris.forEach((part, i) => {
-          const pose = base ? new T.Matrix4().makeRotationY(Math.PI) : part.matrix.clone()
+          const pose = angle === undefined ? part.matrix.clone() : new T.Matrix4().makeRotationY(angle)
           pose.setPosition((i % 4 - 1.5) * 1.6, (Math.floor(i / 4) - 1) * 1.6, 0)
           plates.setMatrixAt(r.order.indexOf(part), pose)
         })
@@ -68,16 +68,20 @@ export async function metalChecks(browser) {
         gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
         return r.debris.map((_, i) => {
           const start = size * (Math.floor(i / 4) * width + i % 4)
-          let area = 0, left = size, right = 0, top = size, bottom = 0
+          let area = 0, clear = 0, rim = 0, left = size, right = 0, top = size, bottom = 0
           for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-            if (!pixels[(start + y * width + x) * 4 + 3]) continue
+            const alpha = pixels[(start + y * width + x) * 4 + 3]
+            if (!alpha) continue
             area++
+            if (alpha < 160) clear++
+            if (alpha > 195) rim++
             left = Math.min(left, x)
             right = Math.max(right, x)
             top = Math.min(top, y)
             bottom = Math.max(bottom, y)
           }
-          return base ? area / ((right - left + 1) * (bottom - top + 1)) : area
+          const fill = area / ((right - left + 1) * (bottom - top + 1))
+          return { area, fill, clear: clear / area, rim: rim / area }
         })
       }
       const results = []
@@ -93,9 +97,12 @@ export async function metalChecks(browser) {
           // Centre each shard at the original scale of 80 pixels per model unit.
           Object.assign(camera, { left: -3.2, right: 3.2, top: 2.4, bottom: -2.4 })
           camera.updateProjectionMatrix()
-          const areas = measure(false)
-          const triangles = measure(true).filter((_, i) => r.debris[i].poly.x === 3)
-          results.push({ view, slot, areas, triangles })
+          const areas = measure().map(p => p.area)
+          const back = measure(Math.PI)
+          const triangles = back.filter((_, i) => r.debris[i].poly.x === 3).map(p => p.fill)
+          const faces = view === 'library' ? [] : [measure(0), back].flatMap(side =>
+            side.filter((_, i) => r.debris[i].poly.x <= 4))
+          results.push({ view, slot, areas, triangles, faces })
         }
       }
       // Look across the middle of an intact plate, stopping just before its bevel.
@@ -139,12 +146,17 @@ export async function metalChecks(browser) {
       assert.deepEqual(gain.slice(2 - offset, 4 - offset), [0, 0], 'pointer lit a distant plate')
     }
     assert.deepEqual(samples.rest, samples.base, 'pointer light remained after leaving')
-    for (const { view, slot, areas, triangles } of samples.results) {
+    for (const { view, slot, areas, triangles, faces } of samples.results) {
       assert.ok(areas.filter(a => a > 300).length >= 2, `${view}: no broad cuts at ${slot}: ${areas}`)
       assert.ok(areas.filter(a => a > 0 && a < 55).length >= 4, `${view}: no fine chips at ${slot}: ${areas}`)
       // A triangle fills at most half its bounding rectangle, plus raster rounding.
       assert.ok(triangles.length && triangles.every(fill => fill > .25 && fill < .53),
         `triangular bases still cover a box: ${triangles}`)
+      // A pyramid projects the same silhouette from both sides, but its sloping walls obscure the front.
+      for (const { clear, rim } of faces) {
+        assert.ok(clear > .65 && rim > .005 && rim < .25,
+          `${view}: expected a translucent flat with a narrow rim at ${slot}, got ${clear} clear, ${rim} rim`)
+      }
     }
   } finally {
     await page.close()

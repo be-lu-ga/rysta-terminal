@@ -49,6 +49,15 @@ export function calendarDays(year) {
   return days
 }
 
+const inlays = ['minutes', 'done', 'notes', 'cents', 'checkins']
+
+export function dayPlate(entry, key, peak) {
+  const kinds = inlays.filter(k => entry?.[k])
+  // A small first step separates recorded values from an empty slot, even beside an outlier.
+  const rise = entry?.[key] ? .12 + .88 * Math.sqrt(entry[key] / peak) : 0
+  return { kinds, rise }
+}
+
 const counters = () => ({ count: 0, tasks: 0, done: 0, minutes: 0, notes: 0, cents: 0, active: 0, checkins: 0 })
 
 // Candidates arrive in calendar order. Keep the earliest example when records tie.
@@ -62,8 +71,9 @@ function recordHigh(best, candidate, key) {
 function summarize(days, year, localThrough = '') {
   const months = Array.from({ length: 12 }, () => ({ ...counters(), daily: [] }))
   const total = counters()
+  const peaks = { count: 0, done: 0, minutes: 0, notes: 0, cents: 0, checkins: 0 }
   const empty = counters()
-  let run = 0, peak = 0, start, longest = null, focus = null
+  let run = 0, start, longest = null, focus = null
   for (const { date } of calendarDays(year)) {
     const entry = days.get(date)
     const month = months[Number(date.slice(5, 7)) - 1]
@@ -74,14 +84,14 @@ function summarize(days, year, localThrough = '') {
     if (run === 1) start = date
     longest = recordHigh(longest, { start, end: date, days: run }, 'days')
     focus = recordHigh(focus, { date, minutes: entry.minutes }, 'minutes')
-    peak = Math.max(peak, entry.count)
+    for (const key of Object.keys(peaks)) peaks[key] = Math.max(peaks[key], entry[key])
     entry.active = Number(entry.count > 0)
     for (const key of Object.keys(total)) {
       month[key] += entry[key]
       total[key] += entry[key]
     }
   }
-  const report = { days, months, total, streak: longest?.days ?? 0, peak }
+  const report = { days, months, total, streak: longest?.days ?? 0, peak: peaks.count, peaks }
   if (!localThrough) return report
   let busiest = null, spending = null
   for (const [index, { count }] of months.entries()) {

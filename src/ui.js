@@ -114,7 +114,7 @@ function animateCharts(grid, direction) {
 export function animatePeriod(root, { direction }) {
   const grid = root.querySelector('.home-grid')
   if (grid) animateCharts(grid, direction)
-  const parts = root.querySelectorAll('.period-nav :is(time,input), .home-value strong, .total strong, .stat .progress i, .slip-body, .session, .empty')
+  const parts = root.querySelectorAll('.period-nav :is(time,input), .home-value strong, .docked .desk-readings strong, .stat .progress i, .slip-body, .session, .empty')
   let order = 0
   for (const part of parts) {
     const box = part.getBoundingClientRect()
@@ -284,8 +284,10 @@ function homeDashboard(data, date, { running, active, retry }, range, summary, g
   $('#home-focus-minutes').innerHTML = `${pad(minutes)} <span>MIN</span>`
   $('#home-focus-state').textContent = showTimer ? focusState : `${sessions.length} 轮`
   const longest = sessions.reduce((max, s) => Math.max(max, s.minutes), 0)
+  $('#home-rate').textContent = tasks.length ? `${percent}%` : '—'
+  $('#home-longest').textContent = longest ? pad(longest) : '—'
   $('#home-focus-task').textContent = showTimer ? focusTask?.text || '独立专注' :
-    longest ? `最长 ${longest} 分钟` : active ? '本轮未计入' : focusState
+    longest ? `平均 ${Math.round(minutes / sessions.length)} 分钟` : active ? '本轮未计入' : focusState
   $('#home-expense-total').textContent = money(total)
   $('#home-expense-month').textContent = `${expenses.length} 笔`
   const top = Math.max(...spending)
@@ -424,21 +426,39 @@ export function panelShell(kind, filters) {
   }[kind]
   const title = { expenses: '消费账本', tasks: '任务清单', notes: '记录档案', focus: '专注档案' }[kind]
   const budget = kind === 'expenses' ? tool('budget', '设置月预算', 'SlidersHorizontal') : ''
+  if (kind !== 'notes') return `<div class="desk-head">
+      <div class="desk-name">
+        <div class="period-nav"></div>
+        <h2><span id="panel-title">${title}</span>${budget}${add}${close}</h2>
+      </div>
+      <div class="desk-readings"></div>
+      <div class="desk-source panel-controls">
+        <time class="desk-clock"></time>
+        <div class="period-modes" role="group" aria-label="记录周期"></div>${filter}
+      </div>
+    </div><div class="entries"></div>`
   const controls = `<div class="panel-controls">
       <h2>${icon(symbols[kind])}<span id="panel-title">${title}</span>${budget}${add}${close}</h2>
       <div class="period-modes" role="group" aria-label="记录周期"></div>
       <div class="period-nav"></div>${filter}
     </div>`
-  if (kind !== 'notes') return `${controls}<div class="entries"></div>`
-  return `<section class="feed">
-      <div class="feed-title"><h2>${{ notes: 'Rysta 的随记', tasks: '任务记录', sessions: '专注记录' }[source]}</h2>
-        <span role="status"></span></div>
+  return `<div class="desk-head">
+      <div class="desk-name">
+        <div class="desk-id">06 / JOURNAL</div>
+        <h1>${{ notes: 'Rysta 的随记', tasks: '任务记录', sessions: '专注记录' }[source]}</h1>
+      </div>
+      <div class="desk-readings blog-stats"></div>
+      <div class="desk-source">
+        <time class="desk-clock"></time>
+        <div class="feed-title"><span role="status"></span></div>
+      </div>
+    </div>
+    <section class="feed">
       <div class="entries"></div>
     </section>
     <aside class="blog-side">
-      <div class="blog-profile"><img src="/mark.svg?v=4" alt=""><strong>Rysta</strong><div class="blog-stats"></div></div>
       ${controls}
-      <section class="blog-months"><h3>${icon('CalendarCheck')}按月归档</h3><div></div></section>
+      <section class="blog-months"><h3>${icon('CalendarCheck')}按月归档<small></small></h3><div></div></section>
     </aside>`
 }
 
@@ -449,13 +469,15 @@ export function blogIndex(data, source, rows, range) {
     months.set(key, (months.get(key) || 0) + 1)
   }
   const unit = source === 'notes' ? '篇' : '条'
-  $('.feed-title span').textContent = `${rows.length} ${unit}`
-  $('.blog-stats').innerHTML = `<span><b>${all.length}</b>${labels[source] || '专注'}</span>
-    <span><b>${new Set(all.map(r => r.date)).size}</b>天数</span>
-    <span><b>${months.size}</b>月份</span>`
+  $('.feed-title span').textContent = `当前显示 ${rows.length} ${unit}`
+  $('.blog-stats').innerHTML = `<div><strong>${pad(all.length)}</strong><span>全部${labels[source] || '专注'}</span></div>
+    <div><strong>${pad(new Set(all.map(r => r.date)).size)}</strong><span>记录天数</span></div>`
+  $('.blog-months small').textContent = `${months.size} 个月`
+  const peak = Math.max(1, ...months.values())
   $('.blog-months div').innerHTML = [...months.keys()].sort().reverse().map(month =>
     `<button data-act="archive-month" data-month="${month}" aria-current="${range.unit === 'month' && range.start.startsWith(month)}">
-      <time datetime="${month}">${month.slice(0, 4)} 年 ${month.slice(5)} 月</time><span>${months.get(month)} ${unit}</span></button>`
+      <time datetime="${month}">${month.slice(0, 4)} 年 ${month.slice(5)} 月</time>
+      <i aria-hidden="true" style="--share:${100 * months.get(month) / peak}%"></i><span>${months.get(month)} ${unit}</span></button>`
   ).join('') || empty('暂无归档')
 }
 
@@ -465,7 +487,8 @@ function blogPost(row, index) {
   const title = first.slice(0, 96) || '无标题随记'
   const excerpt = text.slice(title.length, title.length + 280).trim()
   return `<article class="slip post" data-row="${index}" data-id="${id}" data-kind="notes">
-    <div class="post-meta">${icon('NotebookPen')}随记<time datetime="${date}">${date}</time><span>${esc(detail)}</span></div>
+    <div class="post-meta"><time datetime="${date}"><small>${date.slice(0, 4)}</small>${date.slice(5).replace('-', '.')}</time>
+      <span>${esc(detail)}</span></div>
     <button data-act="extract" data-index="${index}" aria-label="阅读 ${esc(title)}">
       <strong>${esc(title)}</strong>${excerpt ? `<span class="excerpt">${esc(excerpt)}</span>` : ''}
       <span class="read-link">阅读全文${icon('ArrowRight')}</span>
@@ -597,11 +620,17 @@ const slip = (html, row, i) => {
     <div class="slip-body">${html}${sourceLink(row.source)}</div>
     ${tool('extract', '抽出卡片', 'PanelsTopLeft', `data-index="${i}"`)}</article>`
 }
+function deskReadings(value, label, count, unit) {
+  $('#panel .desk-readings').innerHTML = `<div class="total"><strong>${value}</strong><span>${label}</span></div>
+    <div><strong>${count}</strong><span>${unit}</span></div>`
+}
+
 export function entries(data, date, kind, filters, rows, phase, range, ledger) {
   if (kind === 'tasks') {
     const tasks = filters.task ? periodRows(data.tasks, range) : rows
     const done = tasks.filter(r => r.done).length
     const counts = [tasks.length, tasks.length - done, done]
+    deskReadings(`${done} / ${tasks.length}`, '已完成 / 任务总数', tasks.length ? `${Math.round(done / tasks.length * 100)}%` : '—', '完成率')
     document.querySelectorAll('#panel [data-act=filter] small').forEach((el, i) => { el.textContent = counts[i] })
   }
   if (kind === 'tasks' || kind === 'notes') {
@@ -615,8 +644,8 @@ export function entries(data, date, kind, filters, rows, phase, range, ledger) {
   if (kind === 'expenses') {
     const { category, ledgerReturn } = filters
     const { count, total, stats, budget, usage } = ledger
+    deskReadings(money(total), `${periodTitle(range, date)}支出`, count, '支出笔数')
     return `${ledgerReturn ? `<button data-act="return-month">${icon('ChevronLeft')}返回 ${ledgerReturn.title}</button>` : ''}
-      <div class="total"><span>${{ day: '当日', week: '全周', month: '全月' }[range.unit]}支出 · ${count} 笔</span><strong>${money(total)}</strong></div>
       ${budget ? `<div class="budget${usage > 1 ? ' over' : ''}">
         <span>月预算 ${money(budget)}</span><b>${usage > 1 ? '超支' : '剩余'} ${money(Math.abs(budget - total))}</b>
         <div class="progress"><div style="width:${Math.min(100, 100 * usage)}%"></div></div></div>` : ''}
@@ -629,7 +658,13 @@ export function entries(data, date, kind, filters, rows, phase, range, ledger) {
   }
   const history = periodRows(data.sessions, range)
   const minutes = sessionMinutes(history)
+  deskReadings(`${minutes} min`, `${periodTitle(range, date)}专注`, history.length, '完成轮数')
   $('#focus-rail-minutes').textContent = `${pad(minutes)} MIN / ${range.unit.toUpperCase()}`
+  const hours = Array(24).fill(0)
+  for (const session of history) hours[new Date(session.until).getHours()]++
+  const peak = Math.max(...hours, 1)
+  $('#focus-hours').innerHTML = hours.map((n, h) =>
+    `<i style="--level:${n / peak}" title="${pad(h)}:00 – ${pad(h)}:59 · ${n} 轮"></i>`).join('')
   const active = data.timer.until || data.timer.remaining < data.timer.minutes * 60000
   const recent = !active && history[0]
   const tasks = new Map(data.tasks.map(task => [task.id, task]))
@@ -649,7 +684,6 @@ export function entries(data, date, kind, filters, rows, phase, range, ledger) {
   }).join('')
   return `${context}<div class="focus-panel-status"><span>当前节奏</span><strong>${phase}</strong></div>
     <div class="focus-panel-setting"><span>本轮时长</span><strong>${data.timer.minutes} MIN</strong></div>
-    <div class="total"><span>${periodTitle(range, date)}专注 · ${history.length} 轮</span><strong>${minutes} min</strong></div>
     <h3>已完成的专注</h3>
     ${sessions || empty('暂无完成记录')}`
 }

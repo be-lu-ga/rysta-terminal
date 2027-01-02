@@ -321,6 +321,7 @@ function turnPost(step) {
 function showList() {
   panel.classList.remove('article')
   panel.innerHTML = panelShell(current, filters)
+  updateDeskClock()
   hydrate(panel)
   paintList()
 }
@@ -694,7 +695,7 @@ function setView(origin) {
   const view = library ? 'library' : growth ? 'growth' : current || 'home'
   const title = {
     home: '观测站', tasks: '莫比乌斯环', focus: '计时叶轮', expenses: '双螺旋', notes: '个人博客',
-    library: '收藏阵列'
+    library: '旋转档案塔'
   }[view] || '观测站'
   document.body.classList.toggle('deck', docked)
   panel.classList.toggle('docked', docked && current !== 'notes')
@@ -774,6 +775,7 @@ function route() {
   postId = next === 'notes' ? requestedPost : ''
   if (collection) {
     library ??= mountLibrary($('#library-view'), () => scene?.request())
+    updateDeskClock()
   } else if (library) {
     if (library.overview.contains(toast)) document.body.append(toast)
     library.dispose()
@@ -1011,10 +1013,18 @@ function armSound() {
   audio ??= new AudioContext()
   audio.resume().catch(() => {})
 }
+function updateDeskClock() {
+  const clock = document.querySelector('#library-view .desk-clock, #panel .desk-clock')
+  if (clock) clock.textContent = $('#clock').textContent
+}
 function tick() {
   const now = new Date()
   const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`
-  if ($('#clock').textContent !== time) $('#clock').textContent = time
+  if ($('#clock').textContent !== time) {
+    $('#clock').textContent = time
+    updateDeskClock()
+  }
+  growth?.setTime(time)
   const seconds = pad(now.getSeconds())
   if ($('#seconds').textContent !== seconds) $('#seconds').textContent = seconds
   const today = day(now)
@@ -2049,7 +2059,7 @@ document.addEventListener('keydown', e => {
   }
   if (editor.open || panel.open || typing || e.isComposing) return
   if (growth && e.key === 'Escape') {
-    location.hash = 'home'
+    if (!e.repeat && !growth.dismiss()) location.hash = 'home'
     return
   }
   if (mod || e.altKey || e.repeat) return

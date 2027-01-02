@@ -18,6 +18,9 @@
     } catch {}
   </script>
   <link rel="stylesheet" href="/src/style.css">
+  <link rel="stylesheet" href="/src/desk.css">
+  <link rel="stylesheet" href="/src/home.css">
+  <link rel="stylesheet" href="/src/journal.css">
   <title>Rysta 的数字终端</title>
 </head>
 <body>
@@ -76,8 +79,6 @@
     <section id="library-view" aria-labelledby="library-title" hidden></section>
     <section class="left">
       <div class="time-block">
-        <div class="clock"><time id="clock"></time><span id="seconds"></span></div>
-        <div id="date"></div>
         <div id="daily">
           <button id="weather" data-act="weather" aria-haspopup="dialog"></button>
           <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer" aria-label="天气数据：Open-Meteo" title="天气数据：Open-Meteo"><i data-icon="ArrowUpRight"></i></a>
@@ -100,46 +101,57 @@
     </section>
     <section class="stage" aria-label="今日工作台">
       <section class="home-dashboard" aria-labelledby="workspace-title">
-        <div class="home-kicker">
-          <span class="bars"></span><span>RYSTA / FIELD NOTES</span>
-          <span class="demo-notice" hidden>演示数据 · 刷新后还原</span>
+        <div class="home-title desk-head">
+          <div class="desk-name">
+            <div class="desk-id" id="date"></div>
+            <h1 id="workspace-title">今日工作台</h1>
+          </div>
+          <div class="desk-readings">
+            <div><strong id="home-rate"></strong><span>任务完成率</span></div>
+            <div><strong id="home-longest"></strong><span>最长专注 · 分钟</span></div>
+          </div>
+          <div class="desk-source">
+            <div class="clock"><time class="desk-clock" id="clock"></time><span id="seconds"></span></div>
+            <div class="period-modes" role="group" aria-label="工作台周期"></div>
+          </div>
         </div>
-        <div class="home-title">
-          <h1 id="workspace-title">今日工作台</h1>
-          <div class="period-modes" role="group" aria-label="工作台周期"></div>
-          <p class="home-lede" id="home-brief" aria-live="polite">
-            <button data-act="show-list" data-list="today" aria-controls="tasks"><span></span><i data-icon="ArrowRight"></i></button>
-            <button data-act="show-list" data-list="overdue" aria-controls="tasks"><span></span><i data-icon="ArrowRight"></i></button>
-            <span hidden></span>
-          </p>
-          <div class="period-nav" hidden></div>
+        <div class="home-center">
+          <div class="home-kicker">
+            <p class="home-lede" id="home-brief" aria-live="polite">
+              <button data-act="show-list" data-list="today" aria-controls="tasks"><span></span><i data-icon="ArrowRight"></i></button>
+              <button data-act="show-list" data-list="overdue" aria-controls="tasks"><span></span><i data-icon="ArrowRight"></i></button>
+              <span hidden></span>
+            </p>
+            <span class="demo-notice" hidden>演示数据 · 刷新后还原</span>
+            <div class="period-nav" hidden></div>
+          </div>
           <section id="home-study" aria-label="接着学" hidden></section>
-        </div>
-        <div class="home-grid">
-          <a class="home-card home-card-tasks" href="#tasks">
-            <i data-icon="ListChecks"></i><small>今日任务</small><span class="home-card-index">01<i data-icon="ArrowUpRight"></i></span>
-            <span class="home-value"><strong id="home-task-count">0 / 0</strong><span class="trace"></span></span>
-            <em><b id="home-task-state"></b><span id="home-task-next"></span></em>
-          </a>
-          <a class="home-card home-card-focus" href="#focus">
-            <i data-icon="Timer"></i><small>今日专注</small><span class="home-card-index">02<i data-icon="ArrowUpRight"></i></span>
-            <span class="home-value"><strong id="home-focus-minutes">00 MIN</strong><span class="trace"></span></span>
-            <em><b id="home-focus-state"></b><span id="home-focus-task"></span></em>
-          </a>
-          <a class="home-card home-card-ledger" href="#expenses">
-            <i data-icon="Wallet"></i><small>本月支出</small><span class="home-card-index">03<i data-icon="ArrowUpRight"></i></span>
-            <span class="home-value"><strong id="home-expense-total">¥0.00</strong><span class="trace"></span></span>
-            <em><b id="home-expense-month"></b><span id="home-expense-last"></span></em>
-          </a>
-          <a class="home-card home-card-notes" href="#notes">
-            <i data-icon="NotebookPen"></i><small>随记档案</small><span class="home-card-index">04<i data-icon="ArrowUpRight"></i></span>
-            <span class="home-value"><strong id="home-note-count">00</strong><span class="trace"></span></span>
-            <em><b id="home-note-words"></b><span id="home-note-last"></span></em>
-          </a>
-        </div>
-        <div class="home-footer">
-          <span><b>FIELD NOTE</b> <span id="home-note-line">今天的工作台已准备好。</span></span>
-          <button data-act="review"><i data-icon="CalendarCheck"></i>本周回顾</button>
+          <div class="home-grid">
+            <a class="home-card home-card-tasks" href="#tasks">
+              <i data-icon="ListChecks"></i><small>今日任务</small><span class="home-card-index">01<i data-icon="ArrowUpRight"></i></span>
+              <span class="home-value"><strong id="home-task-count">0 / 0</strong><span class="trace"></span></span>
+              <em><b id="home-task-state"></b><span id="home-task-next"></span></em>
+            </a>
+            <a class="home-card home-card-focus" href="#focus">
+              <i data-icon="Timer"></i><small>今日专注</small><span class="home-card-index">02<i data-icon="ArrowUpRight"></i></span>
+              <span class="home-value"><strong id="home-focus-minutes">00 MIN</strong><span class="trace"></span></span>
+              <em><b id="home-focus-state"></b><span id="home-focus-task"></span></em>
+            </a>
+            <a class="home-card home-card-ledger" href="#expenses">
+              <i data-icon="Wallet"></i><small>本月支出</small><span class="home-card-index">03<i data-icon="ArrowUpRight"></i></span>
+              <span class="home-value"><strong id="home-expense-total">¥0.00</strong><span class="trace"></span></span>
+              <em><b id="home-expense-month"></b><span id="home-expense-last"></span></em>
+            </a>
+            <a class="home-card home-card-notes" href="#notes">
+              <i data-icon="NotebookPen"></i><small>随记档案</small><span class="home-card-index">04<i data-icon="ArrowUpRight"></i></span>
+              <span class="home-value"><strong id="home-note-count">00</strong><span class="trace"></span></span>
+              <em><b id="home-note-words"></b><span id="home-note-last"></span></em>
+            </a>
+          </div>
+          <div class="home-footer">
+            <span id="home-note-line">今天的工作台已准备好。</span>
+            <button data-act="review"><i data-icon="CalendarCheck"></i>本周回顾</button>
+          </div>
         </div>
       </section>
       <div class="shadow"></div>
@@ -157,7 +169,9 @@
         <div class="focus-rail-state" id="focus-rail-state">READY / STANDBY</div>
         <div class="focus-rail-progress"><i id="focus-rail-progress"></i></div>
         <p id="focus-rail-task">独立专注</p>
-        <div class="focus-rail-meta"><span id="focus-rail-minutes">00 MIN TODAY</span><span>01 RPM</span></div>
+        <div class="focus-rail-meta"><span>归档时段</span><span id="focus-rail-minutes"></span></div>
+        <div id="focus-hours"></div>
+        <div class="focus-rail-meta"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
       </aside>
       <div class="figure">
         <span class="bars"></span><span id="figure-name"></span>
@@ -207,7 +221,7 @@
     </section>
   </main>
   <footer>
-    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.5.6</span></div>
+    <div class="signature"><span class="bars"></span><span>RYSTA / DIGITAL TERMINAL&nbsp; / &nbsp;V.0.5.7</span></div>
     <form id="command">
       <button type="button" data-act="assistant" data-tip="本地助手"><i data-icon="Sparkles"></i></button>
       <input id="query" aria-label="输入任务、支出、随记或指令" aria-keyshortcuts="/ Control+k Meta+k" placeholder="按 / 快速记录…" autocomplete="off">

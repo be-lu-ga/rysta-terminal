@@ -35,19 +35,30 @@ export function mountLibrary(root, redraw) {
   const options = { signal: controller.signal }
   const find = selector => root.querySelector(selector)
   root.hidden = false
-  root.innerHTML = `<section class="library-stage" aria-label="收藏阵列">
+  root.innerHTML = `<section class="library-stage" aria-label="旋转档案塔">
       <div class="library-head">
-        <h1 id="library-title">资源收藏馆</h1><span class="library-total"></span>
+        <div class="desk-head">
+          <div class="desk-name">
+            <div class="desk-id library-scale"><b>05 / ARCHIVE</b></div>
+            <h1 id="library-title">资源收藏馆</h1>
+          </div>
+          <div class="desk-readings">
+            <div><strong class="library-count"></strong><span>全部收藏</span></div>
+            <div><strong class="library-unread"></strong><span>待读</span></div>
+          </div>
+          <div class="desk-source">
+            <time class="desk-clock"></time>
+            <button class="primary" data-act="add" data-kind="resources">${icon('Plus')}新增收藏</button>
+          </div>
+        </div>
         ${filters('library-search')}
-        <button class="primary" data-act="add" data-kind="resources">${icon('Plus')}新增收藏</button>
       </div>
       <div class="library-scale">
-        <span class="bars"></span><b>05 / ARCHIVE</b>
         <span role="status"></span>
         <button data-clear aria-label="清除筛选">清除筛选${icon('X')}</button>
         <div class="library-pages">
           <button data-page="-1" aria-label="上一页收藏">${icon('ChevronLeft')}</button>
-          <output></output>
+          <output aria-label="收藏标题页"></output>
           <button data-page="1" aria-label="下一页收藏">${icon('ChevronRight')}</button>
         </div>
         <button data-index aria-haspopup="dialog" aria-controls="library-index">${icon('LayoutGrid')}总览</button>
@@ -176,7 +187,8 @@ export function mountLibrary(root, redraw) {
     dismiss,
     update(next = []) {
       records = next
-      find('.library-total').textContent = `${records.filter(r => r.unread).length} 条待读`
+      find('.library-count').textContent = pad(records.length)
+      find('.library-unread').textContent = pad(records.filter(r => r.unread).length)
       paint()
     },
     reset,

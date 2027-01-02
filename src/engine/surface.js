@@ -41,7 +41,7 @@ export function archiveInsert() {
 
 // Keep the frost attached to the moving plate. Use its physical dimensions so
 // long ledger bridges and thin fan blades have the same grain size.
-export function brushedMetal(pointerLight, archiveFade) {
+export function brushedMetal(pointerLight, archiveFade, solid) {
   const material = new MeshPhysicalMaterial({
     transparent: true, premultipliedAlpha: true, depthWrite: false,
     roughness: .285, metalness: .88, clearcoat: .61, clearcoatRoughness: .115,
@@ -50,10 +50,11 @@ export function brushedMetal(pointerLight, archiveFade) {
   material.onBeforeCompile = shader => {
     shader.uniforms.pointerLight = { value: pointerLight }
     shader.uniforms.archiveFade = archiveFade
+    shader.uniforms.solidStock = solid
     const varyings = `
       uniform vec3 pointerLight;
       varying vec3 platePoint, millPoint;
-      varying vec4 cutEdge;
+      varying vec2 cutEdge;
       varying vec2 toLight;
       varying float sweep, haze;
     `
@@ -64,18 +65,21 @@ export function brushedMetal(pointerLight, archiveFade) {
       attribute vec4 fracture;
       attribute vec2 polyShape;
 
-      vec2 corner(float i) {
-        float phase = polyShape.y + i * 2.41;
-        float angle = polyShape.y + 6.2831853 * i / polyShape.x + 0.16 * sin(phase);
-        vec2 p = vec2(cos(angle), sin(angle)) * (0.59 + 0.07 * cos(phase * 1.7));
-        p.x += dot(fracture.xz, p);
-        return p;
+      // Start at the splinter tip. Extra corners chip the shoulder, heel and trailing edge.
+      vec2 corner(int i, int sides) {
+        float skew = sin(polyShape.y);
+        if (i == 0) return vec2(0.72 + fracture.x, 0.26 * skew + fracture.y);
+        if (sides >= 5 && i == 1) return vec2(0.23 + fracture.z, 0.21 + 0.12 * skew);
+        if (i == (sides >= 5 ? 2 : 1)) return vec2(-0.22 + 0.23 * cos(polyShape.y), 0.51 + fracture.w);
+        if (sides >= 4 && i == (sides >= 5 ? 3 : 2)) return vec2(-0.57 + fracture.y, 0.13 + 0.18 * skew);
+        if (sides == 6 && i == 5) return vec2(0.07 + fracture.w, -0.31 + fracture.z);
+        return vec2(-0.44 + 0.16 * slopes.x, -0.49 + 0.12 * slopes.y);
       }
     ` + shader.vertexShader
       .replace('#include <beginnormal_vertex>', `
         #include <beginnormal_vertex>
         vec3 point = position;
-        cutEdge = vec4(1.0);
+        cutEdge = vec2(0.0);
         int sides = int(polyShape.x);
         if (sides > 0) {
           // Reuse the unindexed box's triangles: one base, two wall and one lid per edge.
@@ -83,25 +87,22 @@ export function brushedMetal(pointerLight, archiveFade) {
           int face = gl_VertexID / 3 % 4;
           int v = gl_VertexID % 3;
           point = vec3(0.0);
-          if (i < sides && (sides > 4 || face < 2)) {
-            vec2 a = corner(float(i));
-            vec2 b = corner(float((i + 1) % sides));
-            float taper = sides <= 4 ? 0.0 : 0.56 + 0.19 * sin(polyShape.y);
-            vec2 tip = (fracture.yw + 0.14 * slopes) * (1.0 - taper);
+          if (i < sides) {
+            vec2 a = corner(i, sides);
+            vec2 b = corner((i + 1) % sides, sides);
             if (face == 0 || face == 3) {
               bool lid = face == 3;
               vec2 p = v == 0 ? vec2(0.0) : (v == (lid ? 1 : 2) ? a : b);
-              point = lid ? vec3(tip + taper * p, 0.5) : vec3(p, -0.5);
+              point = vec3(p, lid ? 0.5 : -0.5);
               objectNormal = vec3(0.0, 0.0, lid ? 1.0 : -1.0);
-              cutEdge.x = v == 0 ? 0.5 : 0.0;
+              // The fan centre is opposite the only real boundary of each triangle.
+              cutEdge = vec2(v == 0 ? 1.0 : 0.0, 1.0);
             } else {
               float u = float(face == 1 ? v != 0 : v == 1);
               float h = float(face == 1 ? v == 2 : v != 0);
-              vec2 p = mix(a, b, u);
-              point = vec3(mix(p, tip + taper * p, h), h - 0.5);
-              objectNormal = normalize(cross(vec3(b - a, 0.0), vec3(tip + (taper - 1.0) * a, 1.0)));
-              // Only true boundaries catch light, never a triangulation diagonal.
-              cutEdge = sides <= 4 ? vec4(1.0 - u, u - h, h, 1.0) : vec4(u, 1.0 - u, h, 1.0 - h);
+              point = vec3(mix(a, b, u), h - 0.5);
+              objectNormal = normalize(vec3(b.y - a.y, a.x - b.x, 0.0));
+              cutEdge = vec2(h, 2.0);
             }
           }
         }
@@ -117,11 +118,13 @@ export function brushedMetal(pointerLight, archiveFade) {
           length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
       `)
     shader.fragmentShader = varyings + shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float solidStock;
+      `)
       .replace('#include <roughnessmap_fragment>', `
         #include <roughnessmap_fragment>
         vec3 p = abs(platePoint);
         float edge = max(min(p.x, p.y), min(max(p.x, p.y), p.z));
-        edge = max(edge, 0.5 - min(min(cutEdge.x, cutEdge.y), min(cutEdge.z, cutEdge.w)));
         float lip = smoothstep(0.453 - min(fwidth(edge) * 0.38, 0.042), 0.49, edge);
         vec3 grain = millPoint * 18.0;
         vec3 cell = fract(floor(grain) * vec3(0.37, 0.53, 0.71));
@@ -134,6 +137,23 @@ export function brushedMetal(pointerLight, archiveFade) {
         // Use broad local-normal lighting; screen-space bands read as painted shadows.
         vec3 ray = reflect(vec3(0.0, 0.0, -1.0), normal);
         vec3 n = normalize(normal);
+        if (cutEdge.y > 0.0) {
+          // Measure the rim in pixels so a splinter gets a hairline, not a scaled metal bevel.
+          float wall = step(1.5, cutEdge.y);
+          float dist = mix(cutEdge.x, min(cutEdge.x, 1.0 - cutEdge.x), wall);
+          float edgePx = dist / max(length(vec2(dFdx(cutEdge.x), dFdy(cutEdge.x))), 0.0001);
+          float bevel = 1.0 - smoothstep(0.24, 1.15, edgePx);
+          float fresnel = pow(1.0 - abs(n.z), 3.0);
+          float panel = dot(ray, vec3(0.78, 0.56, -0.28)) + 0.72 * millPoint.x - 0.48 * millPoint.y;
+          float flash = 1.0 - smoothstep(0.018, 0.095, abs(panel - 0.38));
+          float lamp = pointerLight.z * (1.0 - smoothstep(0.0, 1.8, length(toLight)));
+          float shine = clamp(flash + 0.62 * sweep + 0.4 * lamp + 0.45 * fresnel, 0.0, 1.0);
+          vec3 tint = mix(vec3(0.09, 0.22, 0.26), diffuseColor.rgb, 0.28);
+          vec3 glass = mix(tint, vec3(0.58, 0.80, 0.88), smoothstep(-0.7, 0.42, panel));
+          vec3 cut = mix(vec3(0.025, 0.095, 0.12), vec3(0.52, 0.84, 0.9), smoothstep(-0.3, 0.7, n.y - n.x));
+          outgoingLight = mix(mix(glass, cut, wall), vec3(1.0), max(shine, bevel * (0.44 + 0.48 * abs(ray.x))));
+          diffuseColor.a = mix(0.31 + 0.52 * shine, 0.94, max(wall, bevel));
+        } else {
         float facing = clamp(dot(n, normalize(vec3(-0.42, 0.58, 0.7))), 0.0, 1.0);
         float side = clamp(dot(n, normalize(vec3(0.72, 0.18, 0.66))), 0.0, 1.0);
         vec3 studio = mix(vec3(0.13, 0.16, 0.19), vec3(0.46, 0.49, 0.52), facing)
@@ -144,6 +164,7 @@ export function brushedMetal(pointerLight, archiveFade) {
         float coat = max(lip, max(rim, glint * 0.68));
         // Thin silver on the flats, a dense reflective coating along the bevel.
         diffuseColor.a = mix(0.46 + 0.16 * grazing, 0.98, coat);
+        diffuseColor.a = mix(diffuseColor.a, 1.0, solidStock);
         float silver = smoothstep(0.05, 0.55, diffuseColor.g);
         outgoingLight += studio * mix(diffuseColor.rgb * metalnessFactor, vec3(0.21 + 0.60 * silver), rim)
                        + vec3(0.83, 0.90, 1.0) * (0.08 * rim + 0.16 * glint + lip * 0.22);
@@ -174,6 +195,7 @@ export function brushedMetal(pointerLight, archiveFade) {
         // A soft fill separates the archive's satin faces from the dark slots between them.
         outgoingLight += haze * (0.18 + 0.17 * abs(n.y)) * (1.0 - outgoingLight);
         diffuseColor.a *= 1.0 - haze * (1.0 - smoothstep(0.0, 0.82, sweep));
+        }
         #include <opaque_fragment>
       `)
   }

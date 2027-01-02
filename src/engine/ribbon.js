@@ -107,8 +107,8 @@ export function createRibbon(camera, label) {
   // Each side breaks into 5, 4, 3 and 2 pieces; reserve four extra slots per nearest fin.
   const capacity = count + 2 * (4 + 3 + 2 + 1) + 12
   const pointerLight = new T.Vector3(), shine = new Spring(0, 5, 1)
-  const archiveFade = { value: 0 }
-  const plates = batch(root, brushedMetal(pointerLight, archiveFade), new RoundedBoxGeometry(1, 1, 1, 2, .038), capacity)
+  const archiveFade = { value: 0 }, solid = { value: 0 }
+  const plates = batch(root, brushedMetal(pointerLight, archiveFade, solid), new RoundedBoxGeometry(1, 1, 1, 2, .038), capacity)
   const reflection = new T.InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(T.DynamicDrawUsage)
   const slopes = new T.InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage)
   const shapes = new T.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(T.DynamicDrawUsage)
@@ -136,12 +136,12 @@ export function createRibbon(camera, label) {
   const insert = batch(root, archiveInsert(), new T.PlaneGeometry(), capacity)
   insert.geometry.setAttribute('polyShape', polyShapes)
   insert.instanceMatrix = files.instanceMatrix
-  // Local landing points and lengths: three broad cuts, four chips and five filings.
+  // Local landing point, length and width ratio, from broad shards to fine splinters.
   const shardLayout = [
-    [.53, .34, .32, .61], [-.51, -.28, -.31, .5], [.14, -.59, .42, .46],
-    [-.29, .72, .47, .26], [-.82, .21, -.41, .22], [.82, -.18, -.26, .24], [-.06, .26, -.36, .19],
-    [.47, .99, -.51, .11], [-.41, -.94, .37, .085], [.49, -.72, -.53, .12],
-    [-1.13, .52, .25, .09], [.94, -.69, .55, .075]
+    [.58, .32, .39, .85, .39], [-.47, -.34, -.38, .69, .58], [.08, -.68, .31, .76, .32],
+    [-.3, .66, .54, .33, .31], [-.83, .18, -.34, .26, .65], [.9, -.22, -.24, .38, .19], [-.08, .2, -.45, .18, .52],
+    [.44, .95, -.52, .14, .21], [-.37, -.96, .36, .095, .54], [.54, -.69, -.49, .15, .32],
+    [-1.08, .56, .23, .12, .24], [.96, -.64, .54, .075, .62]
   ]
   const debris = []
   const flakes = shardLayout.map(() => ({ ...block(), dx: new Spring(0, 3.35, .62), dy: new Spring(0, 3.35, .62) }))
@@ -174,7 +174,8 @@ export function createRibbon(camera, label) {
   let wallSelection = -1
   const rowAt = i => recordAt(i, rows.length, view, wallSelection)
   let hoverSlot = -1, hoverAge = 0
-  let ledgerAngle = 0, cardWidth, cardHeight, latchAge = 0
+  const clutch = new Spring(0, 2.2, 1)
+  let ledgerAngle = 0, loopAngle = 0, cardWidth, cardHeight, latchAge = 0
   let driftAge = 0, mouse
   let bend, nextBend, paging = false
 
@@ -361,18 +362,20 @@ export function createRibbon(camera, label) {
       const loosen = unit * spread
       const thick = .82 + .28 * (.5 + .5 * Math.sin(id * 2.17 + j * 5.31))
       const depth = .86 + .24 * (.5 + .5 * Math.sin(id * 3.41 - j * 1.87))
-      piece.scale.copy(fin.scale)
-      // Keep the sum of the split volumes equal to the intact fin while each
-      // block gets a slightly different thickness and face depth.
-      piece.scale.x *= width / (thick * depth)
-      piece.scale.y *= thick
-      piece.scale.z *= depth
-      delta.set(center * (fin.scale.x + .52 * loosen), turn * (.115 + .04 * wave) * loosen,
-        (.19 * Math.sin(id + j * 3.7) + .05 * wave) * loosen).applyQuaternion(fin.quaternion)
+      // Lay the cut across the wide face of the stock. On a short link the cut itself is the thin axis.
+      const slice = fin.scale.x * width
+      const link = view === 'expenses' && !bar
+      const length = (link ? fin.scale.z : slice) * (1.1 + .46 * spread) / depth
+      const breadth = (link ? fin.scale.y : fin.scale.z) * thick * .82
+      piece.scale.set(length, breadth, slice * fin.scale.y * fin.scale.z / (length * breadth))
+      delta.set(center * (fin.scale.x + .7 * loosen), turn * (.13 + .04 * wave) * loosen,
+        (.24 * Math.sin(id + j * 3.7) + .05 * wave) * loosen).applyQuaternion(fin.quaternion)
       piece.position.copy(fin.position).add(delta)
       piece.quaternion.copy(fin.quaternion)
-      piece.rotateY(turn * (.38 + .12 * wave) * spread).rotateZ((turn * .26 + center * .35) * spread)
-      piece.rotateX(Math.cos(id + j * 1.7) * .48 * spread)
+      if (link) piece.rotateY(Math.PI / 2)
+      else piece.rotateX(Math.PI / 2)
+      piece.rotateY(turn * (.55 + .18 * wave) * spread).rotateZ((turn * .42 + center) * spread)
+      piece.rotateX(Math.cos(id + j * 1.7) * .78 * spread)
       piece.updateMatrix()
       part.slot = id
       part.matrix.copy(piece.matrix)
@@ -386,18 +389,20 @@ export function createRibbon(camera, label) {
     }
     return true
   }
-  function scatterDebris(flight, unit, shift, side, face, pull, reduce, dt, wall) {
+  function scatterDebris(flight, unit, shift, side, face, pull, reduce, dt, wall, landing) {
     // A zoomed end link can leave the viewport. Lead the spray inward, never move its source.
     const startX = fin.position.x + shift, startY = fin.position.y
-    const inset = unit * .85
-    let endX = T.MathUtils.clamp(startX, inset - camera.right, camera.right - inset)
-    let endY = T.MathUtils.clamp(startY, inset - camera.top, camera.top - inset)
+    const inset = unit * 1.48
+    let endX = T.MathUtils.clamp((landing?.x ?? fin.position.x) + shift, inset - camera.right, camera.right - inset)
+    let endY = T.MathUtils.clamp(landing?.y ?? startY, inset - camera.top, camera.top - inset)
     if (wall) ({ endX, endY, unit } = wallLanding(wall, unit))
+    const ring = view === 'tasks'
     // Use the outgoing fin's clock in both directions, including an interrupted page turn.
     for (let i = 0; i < shardLayout.length; i++) {
-      const [x, y, z, length] = shardLayout[i]
+      const [x, y, z, length, ratio] = shardLayout[i]
       const heavy = length > .4
-      const t = Math.min(1, (flight - .12 - i * .026) / (.4 + .3 * length))
+      const delay = ring ? .085 + .026 * i + .018 * (i % 2) : .12 + i * .026
+      const t = Math.min(1, (flight - delay) / (.4 + .3 * length))
       if (t <= 0) break
       const travel = 1 - (1 - t) ** 3
       const arc = 4 * t * (1 - t) ** 2
@@ -405,24 +410,35 @@ export function createRibbon(camera, label) {
       const snap = catchLight(i % 3, flight)
       const drag = pull * (1 - .48 * Math.hypot(x, y, z))
       // Separate phases keep the heavier cuts rocking slowly as the filings drift past.
-      const phase = driftAge * (4.3 - 2.6 * length) + i * 2.4
+      const phase = driftAge * (4.3 - 1.95 * length) + i * 2.4
       const amplitude = reduce ? 0 : smooth((t - .42) / .58)
-      const sway = amplitude * Math.cos(.83 * phase)
+      const sway = amplitude * Math.cos(phase)
       const bob = amplitude * Math.sin(phase)
       // Launch along the cut's own axes, including both sides of its normal.
       const cutDepth = z + arc * .38 + .09 * sway
       const relief = cutDepth * travel
       shard.position.set(x * side + .065 * sway, y + bob * (.15 - .09 * length), cutDepth)
+      if (ring) {
+        // Peel away in two curved streams along the cut. Run the same path backwards on release.
+        const wing = Math.sign(x) * side
+        const reach = .28 + .78 * Math.abs(x)
+        shard.position.x = wing * (reach - .26 * arc) + .07 * sway
+        shard.position.y += wing * (.54 * arc + .19 * reach)
+        shard.position.z += spin * arc * .38
+      }
+      shard.position
         .applyQuaternion(fin.quaternion)
         .multiplyScalar(unit * travel * (1 + .2 * snap))
       shard.position.x += mix(startX, endX, travel) + unit * (.65 * drag + side * .14 * snap)
       shard.position.y += mix(startY, endY, travel) + unit * (arc * (.64 - .55 * length) + .14 * Math.abs(drag))
-      shard.position.z += fin.position.z
+      shard.position.z += mix(fin.position.z, landing?.z ?? fin.position.z, travel)
       const facing = T.MathUtils.clamp((shard.position.z - fin.position.z) / unit, -1, 1)
       shard.quaternion.copy(fin.quaternion)
-      shard.rotateZ(i * 2.4 + spin * (travel * (heavy ? 1.1 : 2.1) + snap * .24) - drag * .5 + sway * .16)
-        .rotateX(spin * (arc * (heavy ? 2 : 4) + length * 1.5) + bob * .13)
-        .rotateY(-drag + sway * (.32 - .28 * length) + spin * .38 * relief)
+      // Fan out the normals too, so turning one shard edge-on still leaves a broad face in view.
+      shard.rotateZ(i * 2.4 + spin * (travel * (heavy ? .84 : 2.3) + snap * .24) - drag * .5 + sway * .16)
+        .rotateX(spin * (arc * (heavy ? 2 : 4) + .36 + .5 * Math.sin(i * 1.45)) + bob * .21)
+        .rotateY(-drag + sway * (.46 - .28 * length) + spin * (.75 * relief + arc + .9 * Math.sin(i * 1.22)))
+      if (ring) shard.rotateZ(spin * (heavy ? .75 : 1.8) * arc)
       // Measure against the undisturbed drift, so a resting pointer cannot chase its own displacement.
       const flake = flakes[i]
       const { dx, dy } = flake
@@ -441,7 +457,7 @@ export function createRibbon(camera, label) {
         shard.rotateY(1.4 * face * dx.value).rotateX(-1.4 * face * dy.value)
       }
       const size = unit * length * smooth(t / .24) * (1 + .2 * arc + .18 * relief)
-      shard.scale.set(size, size * (heavy ? .68 : .36 + i % 3 * .13), size * .19)
+      shard.scale.set(size, size * ratio, size * Math.min(.065, ratio * .26))
       shard.updateMatrix()
       flake.matrix.copy(shard.matrix)
       flake.color.copy(color).multiplyScalar((1 - .54 * face) * (1 + .32 * facing))
@@ -450,7 +466,8 @@ export function createRibbon(camera, label) {
       const bite = .11 * Math.sin(i * 2.71)
       flake.fracture.set(bite, -.035 * Math.cos(i * 1.93), -.05 * Math.sin(i * 1.37), .04 * Math.cos(i * 2.41))
       flake.poly.set(3 + (i + 2) % 4, i * 2.17)
-      flake.light = Math.max(smooth(1 - Math.abs(t - .36) / .32), .72 * snap, Math.abs(drag))
+      const glint = ring ? .8 * smooth(1 - Math.abs(t - .46) / .19) : smooth(1 - Math.abs(t - .36) / .32)
+      flake.light = Math.max(glint, .72 * snap, Math.abs(drag))
       debris.push(flake)
     }
   }
@@ -491,7 +508,10 @@ export function createRibbon(camera, label) {
     const signal = night ? (finished ? 0x9ec5ad : paused ? 0x9bbac7 : 0xd1aa7c)
       : (finished ? 0x436f5b : paused ? 0x507386 : 0x986435)
     const gauge = smooth((weights.turbine - .92) / .08) * smooth((intro - .6) / .4)
-    if (!reduce && slot < 0 && selected < 0 && hover < 0) ledgerAngle += dt * .31
+    clutch.target = Number(slot < 0 && selected < 0 && hover < 0)
+    const travel = reduce ? clutch.snap(0) : dt * clutch.step(dt)
+    if (view === 'expenses') ledgerAngle += travel * .31
+    if (view === 'tasks') loopAngle += travel * .35
     const active = wall ? wall.hover : selected >= 0 ? selected : hover
     const pointedSlot = wall ? wall.hoverSlot : picked >= 0 ? picked : near
     const probe = active < 0 ? rotorHover : pointedSlot >= 0 ? pointedSlot : slotAt(active, rows.length)
@@ -507,6 +527,8 @@ export function createRibbon(camera, label) {
     const reveal = smooth((intro - .62) / .38)
     const depth = smooth((weights.archive - .5) / .5) * reveal
     archiveFade.value = .38 * depth * (1 - prepare)
+    solid.value = (1 - weights.archive - weights.turbine) * (1 - prepare)
+    plates.material.depthWrite = solid.value === 1
     files.visible = insert.visible = depth > 0
     ticks.visible = gauge > 0 || files.visible
     const close = smooth((lens.scale - 1) * 2) * (1 - prepare) / lens.scale
@@ -525,8 +547,7 @@ export function createRibbon(camera, label) {
       const halo = distance < 7 ? Math.max(0, 1 - distance / 7) * .28 : 0
       const highlighted = i === probe || ((wall || view !== 'library') && n >= 0 && n === active)
       // Follow the strand and its bridge instead of wrapping the ends of the ledger together.
-      const gap = tracking >= 0 && view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(probe / 3))
-        + (i % 3 === probe % 3 ? 0 : 1.5) : distance
+      const gap = tracking >= 0 && view === 'expenses' ? Math.abs(Math.floor(i / 3) - Math.floor(probe / 3)) : distance
       const nearby = selected < 0 ? gap : slotDistance(i, candidate)
       const preview = wall ? 0 : tracking >= 0 ? (gap < 5 && hoverAge >= gap * .032 ? 1 / (1 + gap * 1.6) : 0)
         : active >= 0 && nearby < 4 && i !== slot ? 1 / (1 + nearby * 2) : 0
@@ -544,10 +565,13 @@ export function createRibbon(camera, label) {
         const from = frames[Math.floor(station)], to = frames[(Math.floor(station) + 1) % count]
         fin.position.copy(from.center).lerp(to.center, station % 1)
         fin.quaternion.copy(from.rotation).slerp(to.rotation, station % 1)
-        const roll = a / 2 + .32 + time * .35 + pulse * .64 + turn * .74
-        fin.rotateY(roll + .16 * Math.sin(2 * roll)).rotateX(.34 * Math.sin(roll))
-        fin.position.z += glow * .2 + pulse * .3 + strength * .21 - Math.abs(spread) * .5
-        fin.scale.set(.66, .05, .29)
+        // One half-turn exchanges both edges. Keep the plate normal to the
+        // track so its corners cannot sweep through the next plate on a bend.
+        const roll = a / 2 + .32 + loopAngle + pulse * .32 + turn * .52
+        fin.rotateY(roll + .12 * Math.sin(2 * roll))
+        if (lift && selected < 0) fin.rotateY(.24 * lift).translateZ(.045 * lift)
+        fin.position.z += pulse * .12 + strength * .14 - Math.abs(spread) * .5
+        fin.scale.set(.6715, .046, .164)
         const shade = .18 * (fin.position.x / 4.75) ** 4
         color.setHex(night ? zinc : silver).lerp(paint.setHex(steel), shade)
         color.lerp(paint.setHex(level < 0 ? 0xb36b45 : 0x658482), .22 * Math.abs(level))
@@ -562,16 +586,18 @@ export function createRibbon(camera, label) {
         const part = prepare * smooth(1 - Math.abs(gap) / 8)
         const angle = t * tau * 3 + ledgerAngle + .64 * part
         const sign = lane === 0 ? 1 : lane === 1 ? -1 : 0
-        const extent = .82 + .085 * hot + .09 * pulse + .27 * part
+        // Open along the radius to preserve pitch and seat both ends together.
+        const extent = .82 + .27 * part + .045 * lift * (1 - prepare)
         radial.set(-axis.y * Math.cos(angle), axis.x * Math.cos(angle), Math.sin(angle))
         fin.position.copy(axis).multiplyScalar((.5 - t) * helixLength - .31 * Math.sign(gap) * part)
           .addScaledVector(radial, sign * extent)
         if (i === slot) fin.position.addScaledVector(axis, side * .4 * prepare)
         // Orient each link along its own strand, not parallel to the rungs.
-        tangent.crossVectors(axis, radial).multiplyScalar(sign * .82 * tau * 3).addScaledVector(axis, -helixLength).normalize()
+        tangent.crossVectors(axis, radial).multiplyScalar(sign * extent * tau * 3).addScaledVector(axis, -helixLength).normalize()
         across.crossVectors(tangent, radial)
         fin.quaternion.setFromRotationMatrix(edge.makeBasis(tangent, radial, across))
-        fin.scale.set(sign ? .274 : .026 + .044 * level, sign ? .145 : 2 * extent, sign ? .29 : .095 + .08 * level)
+        const shoe = .18
+        fin.scale.set(sign ? .19 : .04 + .046 * level, sign ? shoe : 2 * extent - shoe, sign ? .235 : .072 + .05 * level)
         color.setHex(sign ? (sign > 0 ? 0xf1ede4 : night ? 0x88959e : graphite) : 0xacb8c0)
         ink.setHex(rows[n]?.accent ?? (sign ? 0x807c74 : 0xc9bbaa))
         if (rows[n]) color.lerp(paint.setHex(mark), (sign ? .22 : .76) + pulse * .22)
@@ -651,6 +677,18 @@ export function createRibbon(camera, label) {
         fin.position.y += unit * .035 * wave
         fin.rotateY(.055 * wave)
       }
+      // A direct pick can be underneath the reader. Move only the landing point,
+      // in track space so the entire spray still follows a turn of the lens.
+      let landing
+      if (i === slot && !reader && !bend && (view === 'tasks' || view === 'expenses')) {
+        const clearance = (cardWidth * pixel / 2 + 1.55 * unit) / (pickupZoom(view) - .12)
+        if (side * fin.position.x < clearance) {
+          target.position.copy(fin.position)
+          target.position.x = side * clearance
+          if (framing) lens.apply(target)
+          landing = target.position
+        }
+      }
       if (framing) lens.apply(fin)
       if (wall) {
         // Dock the sheet in screen pixels independently of the rack zoom.
@@ -682,7 +720,7 @@ export function createRibbon(camera, label) {
         fin.scale.lerp(target.scale, 1 - deploy)
         ink.lerp(paint.setHex(0xb7aa97), 1 - deploy)
       }
-      if (lift) {
+      if (lift && (selected >= 0 || view === 'library' || view === 'focus')) {
         const amount = view === 'focus' ? .48 * lift : lift
         fin.position.z += .74 * amount
         fin.position.y += (view === 'library' ? .42 : .21) * amount
@@ -703,7 +741,7 @@ export function createRibbon(camera, label) {
       const flying = slot >= 0 && i >= first && i < first + 7
       if (i === slot) {
         // The break is already in camera space, just before the sheet leaves the track.
-        scatterDebris(flight, unit, shift * pixel, side, face, pull, reduce, dt)
+        scatterDebris(flight, unit, shift * pixel, side, face, pull, reduce, dt, null, landing)
         // Orthographic depth alone is invisible. Lift a banked, half-open sheet above the track.
         const bank = rise * (1 - face)
         const unfold = smooth((flight - .07) / .31)
@@ -920,6 +958,7 @@ export function createRibbon(camera, label) {
     },
     reset(stationChange) {
       picked = selected = near = hover = rotorHover = -1
+      clutch.snap(0)
       hoverSlot = -1
       mouse = null
       shine.snap(0)

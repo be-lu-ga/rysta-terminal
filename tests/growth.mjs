@@ -119,6 +119,203 @@ async function checkHeat(page) {
   await page.click('.month-scale [data-month="11"]')
 }
 
+async function enterArray(page, action) {
+  const layout = () => page.evaluate(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+    const buttons = [...document.querySelectorAll('.year-modes button')].map(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return [x, y, width, height]
+    })
+    return { buttons, paper: getComputedStyle(document.body).backgroundColor }
+  })
+  const ridge = await layout()
+  await page.locator('[data-view-mode=array]')[action]()
+  const array = await layout()
+  assert.equal(array.paper, ridge.paper, 'switching year views must preserve the page background')
+  assert.equal(array.buttons.length, 2)
+  assert.ok(array.buttons.every((box, i) => box.every((n, j) => Math.abs(n - ridge.buttons[i][j]) <= 1)),
+    `year mode buttons shifted: ${JSON.stringify([ridge.buttons, array.buttons])}`)
+}
+
+async function checkGrowthHeader(page, url) {
+  const navigation = () => page.locator('body > header :is(.brand, nav, .utilities)').evaluateAll(items =>
+    items.map(el => el.getBoundingClientRect().x))
+  await page.goto(`${url}?demo=1&growth-demo=1&view=array#home`)
+  await page.waitForSelector('body[data-view=home]')
+  await page.evaluate(() => document.fonts.ready)
+  const home = await navigation()
+  await page.click('nav a[href="#growth"]')
+  await page.waitForSelector('.year-array canvas[data-ready]')
+  assert.deepEqual(await navigation(), home, 'opening the array must not shift the main navigation')
+  const header = () => page.evaluate(() => {
+    const boxes = selector => [...document.querySelectorAll(selector)].map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height]
+    })
+    return {
+      shared: boxes('body > header nav, #growth-title, .year-nav, .growth-tabs a, .array-clock'),
+      github: boxes('.github-source a, [data-nav=refresh]'),
+      modes: boxes('.year-modes button'),
+      scroll: scrollY
+    }
+  })
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport)
+    const array = await header()
+    await page.click('[data-view-mode=ridge]')
+    assert.deepEqual(await header(), array, 'returning to the ridge must not move the header')
+    assert.equal(await page.locator('#archive-view').evaluate(el => el.getAnimations().length), 0)
+    await page.waitForSelector('.year-canvas canvas[data-month-points]')
+    assert.deepEqual(await header(), array)
+
+    const response = Promise.withResolvers()
+    await page.route('**/api/github-calendar*', async route => {
+      await response.promise
+      await route.fulfill({ status: 504, json: {} })
+    }, { times: 1 })
+    await page.click('.growth-tabs [href="#github"]')
+    await page.waitForSelector('[data-nav=refresh]:disabled')
+    const loading = await header()
+    const status = await page.innerText('.growth-source [role=status]')
+    response.resolve()
+    assert.match(status, /正在更新/)
+    assert.deepEqual(loading.shared, array.shared, 'loading GitHub must preserve the header')
+    await page.waitForSelector('[data-nav=refresh]:enabled')
+    assert.match(await page.innerText('.growth-source'), /@be-lu-ga.*超时/s)
+    assert.ok(await page.isHidden('.year-modes'))
+    assert.deepEqual(await page.locator('.growth-metrics strong').allTextContents(), ['—', '—', '—', '—'])
+    assert.deepEqual(await header(), loading, 'GitHub errors must preserve the header and account link')
+    await page.getByRole('link', { name: '本地记录' }).click()
+    await page.waitForSelector('[data-view-mode=ridge][aria-pressed=true]')
+    assert.deepEqual(await header(), array)
+    await enterArray(page, 'click')
+    await page.waitForSelector('.year-array canvas[data-ready]')
+    assert.deepEqual(await header(), array)
+  }
+}
+
+async function checkYearArray(page) {
+  const field = page.locator('.year-array')
+  const canvas = field.locator('canvas[data-ready]')
+  const day = date => field.locator(`button[data-day="${date}"]`)
+  const mode = name => page.locator(`[data-view-mode=${name}]`)
+  assert.equal(await mode('ridge').getAttribute('aria-pressed'), 'true')
+  await enterArray(page, 'click')
+  await canvas.waitFor()
+  const stage = await canvas.boundingBox()
+  const viewport = page.viewportSize()
+  assert.ok(stage.width >= viewport.width * .96 && stage.height >= viewport.height * .95,
+    'array must extend under the controls across the viewport: ' + JSON.stringify(stage))
+  assert.equal(await field.locator('button[data-day]').count(), 365)
+  assert.equal(await field.locator('button[data-day][tabindex="0"]').count(), 1)
+  assert.ok(await day('2026-12-29').isDisabled())
+  assert.ok(await page.isHidden('.year-report'))
+  const before = await page.textContent('.year-report')
+  const aperture = await field.boundingBox()
+  const center = { x: aperture.x + aperture.width / 2, y: aperture.y + aperture.height / 2 + 18 }
+  await canvas.hover({ position: center })
+  const hovered = (await page.innerText('.year-reading')).slice(0, 10)
+  assert.match(hovered, /^2026-\d\d-\d\d$/)
+  assert.equal(await field.evaluate(el => el.getAnimations({ subtree: true }).length), 0)
+  assert.equal(await page.textContent('.year-report'), before)
+  await canvas.click({ position: center })
+  assert.equal(await field.locator('.history-head h3').innerText(), hovered)
+  assert.equal(await day(hovered).getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => location.hash !== '#growth' || !document.querySelector('.year-array .year-detail'))
+  assert.equal(new URL(page.url()).hash, '#growth', 'Escape should return the plate before leaving growth')
+  assert.ok(await page.isHidden('.year-report'))
+  await page.click('[data-drawer=report]')
+  assert.ok(await page.locator('.year-report .year-detail').isVisible())
+  assert.ok(await page.evaluate(() => {
+    const visible = selector => {
+      const box = document.querySelector(selector).getBoundingClientRect()
+      return box.width && box.height && box.top >= 0 && box.bottom <= innerHeight
+    }
+    return visible('.growth-metrics [data-metric=minutes] strong') && visible('.monthly h2')
+  }), 'annual focus and current month must be readable alongside the array without scrolling')
+  await page.keyboard.press('Escape')
+  assert.ok(await page.isHidden('.year-report'))
+  await page.locator('.month-scale [data-month="3"] b').hover()
+  assert.equal(await page.innerText('.year-reading'), '04 月 · 42 次')
+  assert.match(await page.innerText('.monthly h2'), /12 月报告/)
+  // July 19 has 63 minutes. Its crest must not hide the shorter July 20 plate.
+  await page.click('.month-scale [data-month="6"]')
+  const july = page.locator('.day-rail [data-day="2026-07-20"]')
+  const heights = new Set()
+  for (const [key, value] of Object.entries({ done: '1 项', minutes: '26 分钟', notes: '1 篇', checkins: '未签到', cents: '¥22.82', count: '4 次' })) {
+    await page.click(`[data-metric=${key}]`)
+    await july.hover()
+    assert.ok((await page.innerText('.year-reading')).includes(value), key)
+    heights.add(await july.evaluate(el => getComputedStyle(el, '::before').height))
+  }
+  assert.ok(heights.size >= 4, 'day heights must change with the selected metric')
+  const guide = page.locator('.array-guide')
+  await page.waitForSelector('.array-guide[data-day="2026-07-20"]')
+  assert.ok(await guide.locator('path').evaluate(path => path.getTotalLength() > 50))
+  assert.equal(await page.locator('.day-rail .lit').getAttribute('data-day'), '2026-07-20')
+  await page.click('[data-metric=minutes]')
+  const area = await canvas.boundingBox()
+  let hit
+  for (let y = .3; y <= .5; y += .01) {
+    const position = { x: area.width * .6, y: area.height * y }
+    await canvas.hover({ position })
+    if ((await page.innerText('.year-reading')).startsWith('2026-07-20')) {
+      hit = position
+      break
+    }
+  }
+  assert.ok(hit, 'July 20 must be pickable between the neighboring plates')
+  await canvas.click({ position: hit })
+  assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
+  assert.match(await field.locator('.plate-reading').innerText(), /专注.*26 分钟/s)
+  assert.equal(await page.locator('.history [data-open]').count(), 4)
+  const bounds = await canvas.boundingBox()
+  const detail = await field.locator('.year-detail').boundingBox()
+  assert.ok(bounds.x <= detail.x && detail.x + detail.width <= bounds.x + bounds.width &&
+    bounds.y <= detail.y && detail.y + detail.height <= bounds.y + bounds.height)
+  assert.equal(await page.locator('.heat-grid [data-day="2026-07-20"][aria-pressed=true]').count(), 2)
+  assert.equal(await page.getAttribute('.month-scale [aria-pressed=true]', 'data-month'), '6')
+  await page.hover('.day-rail [data-day="2026-07-19"]')
+  assert.equal(await page.innerText('.year-reading'), '2026-07-20 · 26 分钟')
+  assert.equal(await guide.getAttribute('data-day'), '2026-07-20')
+  const marker = await guide.locator('rect').boundingBox()
+  assert.ok(Math.abs(marker.x + marker.width / 2 - detail.x) < 1 &&
+    Math.abs(marker.y + marker.height / 2 - detail.y - detail.height / 2) < 1, 'leader must meet the edge of the open plate')
+  assert.equal(await field.locator('.year-detail').evaluate(el => +getComputedStyle(el).opacity), 1)
+  await page.click('[data-nav=day-before]')
+  assert.equal(await page.innerText('.history-head h3'), '2026-07-19')
+  await page.click('[data-nav=day-after]')
+  assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
+  await day('2026-07-20').press('ArrowDown')
+  assert.ok(await day('2026-07-21').evaluate(el => el === document.activeElement))
+  assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
+  await page.keyboard.press('Enter')
+  assert.equal(await page.innerText('.history-head h3'), '2026-07-21')
+  await page.click('[data-nav=month]')
+  assert.equal(await page.locator('.history [data-open]').count(), 87)
+  await page.click('[data-nav=prev]')
+  await page.click('[data-nav=prev]')
+  await day('2024-02-29').press('Enter')
+  assert.equal(await field.locator('button[data-day]').count(), 366)
+  assert.equal(await page.innerText('.history-head h3'), '2024-02-29')
+  assert.match(await page.innerText('.history'), /暂无记录/)
+  await page.click('[data-nav=next]')
+  assert.equal(await field.locator('[data-day][aria-pressed=true]').count(), 0)
+  await page.click('[data-nav=next]')
+  await page.click('.month-scale [data-month="11"]')
+  await page.click('.day-rail [data-day="2026-12-28"]')
+  assert.ok(await page.isDisabled('[data-nav=day-after]'))
+  await page.click('[data-nav=month]')
+  await mode('ridge').click()
+  assert.equal(await field.locator('canvas').count(), 0)
+  // Desktop scrollbars still reserve space when the window uses the mobile layout.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await enterArray(page, 'click')
+  await mode('ridge').click()
+  await page.setViewportSize({ width: 1440, height: 900 })
+}
+
 async function checkInsights(page) {
   const section = page.locator('.year-insights')
   const item = key => section.locator(`[data-insight=${key}]`)
@@ -223,7 +420,7 @@ async function checkMonthly(page, url) {
 }
 
 export async function growthChecks(browser, url) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'no-preference' })
   const errors = [], requests = []
   page.setDefaultTimeout(20000)
   page.on('pageerror', e => errors.push(e.message))
@@ -252,6 +449,9 @@ export async function growthChecks(browser, url) {
     return route.fulfill({ json: { html } })
   })
   try {
+    await checkGrowthHeader(page, url)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${url}?demo=1`)
     await page.click('nav a[href="#growth"]')
     await grid.waitFor()
@@ -366,6 +566,7 @@ export async function growthChecks(browser, url) {
     await checkScale(page)
     await checkRidgeFoot(canvas)
     await checkHeat(page)
+    await checkYearArray(page)
     await checkInsights(page)
     await canvas.hover({ position: await monthPoint(6) })
     await page.waitForSelector('.year-annotations [role=tooltip]')
@@ -422,6 +623,57 @@ export async function growthFallback(browser, url) {
     assert.equal(await page.innerText('.history-head h3'), '2026-03-13')
     assert.equal(await page.locator('.history [data-open=sessions]').count(), 1)
     assert.equal(await page.innerText('.year-reading'), '03 月 · 194 分钟')
+    await enterArray(page, 'tap')
+    await page.waitForSelector('.year-array [data-day="2026-03-13"][aria-pressed=true]')
+    await page.waitForSelector('.year-array canvas', { state: 'detached' })
+    assert.ok(await page.locator('.year-array').evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    await page.tap('.year-array [data-day="2026-07-20"]')
+    assert.equal(await page.locator('.history [data-open]').count(), 4)
+    await page.tap('[data-nav=month]')
+    await page.tap('[data-drawer=report]')
+    assert.match(await page.innerText('.monthly h2'), /07 月报告/)
+    await page.tap('[data-drawer=index]')
+    await page.tap('.month-scale [data-month="1"]')
+    assert.ok(await page.isHidden('.year-report'))
+    assert.ok(await page.isHidden('.month-scale'))
+    const rail = page.locator('.day-rail')
+    assert.equal(await rail.locator('button').count(), 28)
+    await page.tap('[data-drawer=index]')
+    await page.tap('.month-scale [data-month="6"]')
+    const target = rail.locator('[data-day="2026-07-20"]')
+    const box = await target.boundingBox()
+    assert.ok(box.width >= 44 && box.height >= 44 && box.y + box.height <= (await page.locator('nav').boundingBox()).y)
+    await target.tap()
+    assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
+    assert.equal(await page.locator('.history [data-open]').count(), 4)
+    await page.tap('[data-drawer=report]')
+    await page.keyboard.press('Escape')
+    assert.ok(await page.isHidden('.year-report'))
+    assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
+    await page.tap('button[data-track=activity]')
+    await page.setViewportSize({ width: 320, height: 640 })
+    const fit = await page.evaluate(() => {
+      const link = document.querySelector('.growth-tabs [href="#github"]')
+      const { x, y, width, height } = link.getBoundingClientRect()
+      const timeline = document.querySelector('.year-timeline')
+      const heat = timeline.querySelector('.activity-heat .heat-viewport')
+      return [link.contains(document.elementFromPoint(x + width / 2, y + height / 2)),
+        timeline.scrollWidth <= timeline.clientWidth + 1, heat.scrollHeight <= heat.clientHeight + 1]
+    })
+    assert.deepEqual(fit, [true, true, true], 'GitHub must be tappable and the full heatmap week must fit on narrow screens')
+    await page.tap('[data-drawer=index]')
+    const monthCells = await page.locator('.month-scale button').evaluateAll(buttons =>
+      buttons.map(b => b.getBoundingClientRect()))
+    assert.ok(monthCells.every((r, i) => r.height >= 44 && (i < 2 || r.top >= monthCells[i - 2].bottom)))
+    await page.tap('[data-drawer=index]')
+    await page.tap('button[data-track=checkin]')
+    await page.tap('.checkin-heat [data-day="2026-07-21"]')
+    assert.equal(await page.innerText('.history-head h3'), '2026-07-21')
+    await page.tap('[data-nav=day-before]')
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.tap('[data-view-mode=ridge]')
+    await page.waitForSelector('.year-flat:visible')
+    assert.equal(await page.innerText('.history-head h3'), '2026-07-20')
     await page.goto(`${url}?demo=1#growth`)
     await page.waitForSelector('.year-flat:visible')
     assert.equal(await page.locator('.year-flat polyline').count(), 1)

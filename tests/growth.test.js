@@ -2,7 +2,30 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { cardRows, checkInDates, fresh, periodRange, validate } from '../src/data.js'
 import { demoData } from '../src/demo.js'
-import { annualReport, calendarDays, contributionReport, growthShowcaseReport, ridgeHeatColor, ridgeProfile, ridgeScale } from '../src/growth.js'
+import { annualReport, calendarDays, contributionReport, dayPlate, growthShowcaseReport, ridgeHeatColor, ridgeProfile, ridgeScale } from '../src/growth.js'
+
+test('阵列按所选日指标归一化；签到独立，待办、空日和未来不产生读数', () => {
+  const data = fresh('2028-03-01')
+  data.tasks = [{ date: '2028-02-25', done: false }, { date: '2028-02-26', done: true }]
+  data.sessions = [{ date: '2028-02-27', minutes: 25 }, { date: '2028-02-29', minutes: 15 },
+    { date: '2028-02-29', minutes: 20 }, { date: '2028-03-02', minutes: 90 }]
+  data.notes = [{ date: '2028-02-29', text: '测量' }]
+  data.expenses = [{ date: '2028-02-29', cents: 999999999 }, { date: '2028-02-27', cents: 1 }]
+  const report = annualReport(data, 2028, '2028-03-01', false, ['2028-02-28', '2028-02-29'])
+  const plate = (day, key) => dayPlate(report.days.get(`2028-${day}`), key, report.peaks[key])
+  for (const [key, peak] of Object.entries({ count: 4, done: 1, minutes: 35, notes: 1, cents: 999999999, checkins: 1 })) {
+    assert.equal(report.peaks[key], peak)
+    assert.equal(plate(key === 'done' ? '02-26' : '02-29', key).rise, 1)
+    for (const day of ['02-24', '02-25', '03-02']) assert.equal(plate(day, key).rise, 0)
+  }
+  assert.deepEqual(plate('02-28', 'count'), { kinds: ['checkins'], rise: 0 })
+  assert.deepEqual(plate('02-29', 'minutes').kinds, ['minutes', 'notes', 'cents', 'checkins'])
+  assert.equal(plate('02-26', 'minutes').rise, 0)
+  assert.ok(plate('02-26', 'count').rise > 0 && plate('02-26', 'count').rise < plate('02-27', 'count').rise)
+  assert.ok(plate('02-27', 'minutes').rise > 0 && plate('02-27', 'minutes').rise < 1)
+  assert.ok(plate('02-27', 'cents').rise > 0 && plate('02-27', 'cents').rise < 1)
+  assert.equal(dayPlate(undefined, 'count', 0).rise, 0)
+})
 
 test('ridge ticks are uniform and heights use the axis ceiling even for empty and sparse years', () => {
   for (const peak of [0, 1, 3, 7, 12, 87, 180, 21476, 999999999]) {

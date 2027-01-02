@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { stored } from './storage-helper.mjs'
+import { replaceStored, stored } from './storage-helper.mjs'
 
 export async function libraryChecks(browser, url) {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, reducedMotion: 'reduce' })
@@ -34,7 +34,7 @@ export async function libraryChecks(browser, url) {
     assert.ok(await wall.evaluate(el => el.classList.contains('blueprint')))
     await page.evaluate(() => new Promise(requestAnimationFrame))
     const lines = await ink()
-    assert.ok(lines > 500, 'all six lanes should be drawn')
+    assert.ok(lines > 500, 'the three decks should be drawn')
     await tools.locator('[data-act=survey]').click()
     await page.evaluate(() => new Promise(requestAnimationFrame))
     assert.ok(await ink() > lines + 200, 'survey did not add marks to the array')
@@ -257,10 +257,49 @@ export async function libraryChecks(browser, url) {
     assert.ok(await overview.evaluate(el => el.contains(document.activeElement)))
     const personal = await stored(page)
     assert.deepEqual(personal.resources.map(r => r.text), ['滤波器设计工具'])
+
+    // Use this context's isolated store, not the demo fixture or a personal browser profile.
+    const resources = Array.from({ length: 33 }, (_, i) => ({
+      ...personal.resources[0], id: `tower-${i}`, text: `测试文献 ${i + 1}`, url: `https://example.test/${i + 1}`
+    }))
+    await replaceStored(page, { ...personal, resources })
+    await page.reload()
+    await wall.locator('#world[data-archive=tower][data-card=closed]').waitFor()
+    assert.equal(await titles.count(), 20)
+    const pageNumber = view.locator('.library-pages output')
+    assert.equal(await pageNumber.innerText(), '01/03')
+    const clickTower = async (x, y) => {
+      const box = await world.boundingBox()
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y)
+    }
+    await clickTower(.5, .10)
+    await wall.locator('#world[data-card=open]').waitFor()
+    await selected(items.nth(20))
+    assert.equal(await pageNumber.innerText(), '02/03')
+    await view.locator('[data-page="1"]').click()
+    await selected(items.nth(30))
+    assert.equal(await titles.count(), 13)
+    assert.equal(await pageNumber.innerText(), '03/03')
+    await page.keyboard.press('Escape')
+    await wall.locator('#world[data-card=closed]').waitFor()
+    await clickTower(.685, .685)
+    await unselected()
+    await clickTower(.5, .78)
+    await selected(items.nth(30))
+    await view.locator('[data-page="-1"]').click()
+    await selected(items.nth(20))
+    await search.fill('没有这样的文献')
+    await wall.locator('#world[data-card=closed]').waitFor()
+    await clickTower(.5, .78)
+    await unselected()
+    assert.equal(await titles.count(), 0)
+    await replaceStored(page, personal)
+
     await page.goto(`${url}?demo=1#library`)
     await items.first().waitFor({ state: 'attached' })
     assert.equal(await items.count(), 16)
     await wall.locator('#world[data-form=archive][data-fold=done]').waitFor()
+    await wall.locator('#world[data-archive=tower]').waitFor()
     await unselected()
     await checkPage()
     assert.ok(await wall.evaluate(el => el.clientWidth > .85 * innerWidth && el.clientHeight > .55 * innerHeight),
@@ -269,11 +308,12 @@ export async function libraryChecks(browser, url) {
       await items.evaluateAll(nodes => nodes.map(n => n.dataset.id)), 'desktop collection should show all 16 titles')
     await inspection()
     const bounds = await world.boundingBox()
-    for (const [x, y] of [[.39, .5], [.61, .5]]) {
+    for (const [x, y, row] of [[.5, .32, 1], [.45, .55, 3], [.55, .78, 10]]) {
       await page.mouse.move(bounds.x + bounds.width * x, bounds.y + bounds.height * y)
       const target = wall.locator('[data-resource-row][data-over]')
       await target.waitFor()
       const id = await target.getAttribute('data-resource-row')
+      assert.equal(id, await items.nth(row).getAttribute('data-id'))
       await page.mouse.down()
       await page.mouse.up()
       await wall.locator('#world[data-card=open]').waitFor()
