@@ -421,7 +421,8 @@ async function inspectModel(page, name) {
     await touch('touchStart', x)
     await touch('touchMove', x + 85)
     await page.waitForTimeout(350)
-    const moved = await snap('drag', restored)
+    const clip = { ...restored, y: restored.y + await page.evaluate(() => scrollY) }
+    const moved = await snap('drag', clip)
     assert.ok(start.filter((n, i) => Math.abs(n - moved[i]) > 25).length > 200)
     await touch('touchEnd')
     assert.ok(await page.locator('#cassette').isHidden())
