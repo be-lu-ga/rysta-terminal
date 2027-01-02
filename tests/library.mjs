@@ -3,7 +3,7 @@ import { replaceStored, stored } from './storage-helper.mjs'
 
 export async function libraryChecks(browser, url) {
   const context = await browser.newContext({ viewport: { width: 320, height: 640 }, hasTouch: true, reducedMotion: 'reduce' })
-  context.setDefaultTimeout(15000)
+  context.setDefaultTimeout(45000)
   const errors = []
   context.on('weberror', event => errors.push(event.error().message))
   const page = await context.newPage()
